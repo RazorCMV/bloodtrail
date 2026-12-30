@@ -33,7 +33,7 @@ if [ $mac ]; then C="$H/Library/Caches"; S="$H/Library/Application Support"; G="
 go=(); stay=(); f() { mkdir -p "$(dirname "$1")"; head -c 9000 /dev/zero > "$1"; }; g() { f "$1"; go+=("$1"); }; s() { f "$1"; stay+=("$1"); }
 new() { if [ $mac ]; then touch -t "$(date -v+${2}d +%Y%m%d%H%M)" "$1"; else touch -d "+$2 days" "$1"; fi; }
 W="$H/Documents"; s "$W/thesis.docx"; s "$W/photos/cat.jpg"; s "$W/keep.bin"; s "$W/trap/x.txt"
-g "$T/old.tmp"; g "$T/oldset/a.txt"; g "$T/oldset/in/b.txt"; g "$T/Old ю set.txt"; ln "$W/keep.bin" "$T/hard.tmp"; go+=("$T/hard.tmp")
+g "$T/old.tmp"; g "$T/oldset/a.txt"; g "$T/oldset/in/b.txt"; g "$T/Old ю set.txt"; U="$T"; [ $mac ] || U="$X/tmp"; ln "$W/keep.bin" "$U/hard.tmp" || bad=1; go+=("$T/hard.tmp")
 s "$T/new.tmp"; new "$T/new.tmp" 25; s "$T/mixed/old.txt"; s "$T/mixed/new.txt"; new "$T/mixed/new.txt" 29; s "$T/withlink/old.txt"; ln -s "$W" "$T/withlink/docs"; ln -s "$W" "$T/doclink"
 s "$T/open/held.txt"; s "$T/open/other.txt"; s "$T/cwd/other.txt"; s "$T/purse/wallet.dat"; s "$T/purse/old.txt"; s "$T/.hidden/old.txt"; s "$T/changed.tmp"; f "$T/turned/x.txt"; mkdir -p "$T/pipe"; mkfifo "$T/pipe/p"; s "$T/pipe/old.txt"
 [ $mac ] && s "$T/com.apple.thing/old.txt" || s "$T/systemd-private-x/old.txt"
