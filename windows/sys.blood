@@ -42,7 +42,8 @@ pub extern service Sys {
     fn reg_enum_value(h: u64, i: u32, @ptr mut name: [u16], mut len: u32, r: u64, mut kind: u32, @ptr mut data: [u8], mut size: u32) -> i32 = "RegEnumValueW"
     fn reg_query(h: u64, @ptr name: [u16], r: u64, mut kind: u32, @ptr mut data: [u8], mut size: u32) -> i32 = "RegQueryValueExW"
     fn find_first(@ptr path: [u16], level: i32, @ptr mut data: [u8], op: i32, filter: u64, flags: u32) -> u64 = "FindFirstFileExW"
-    fn find_next(h: u64, @ptr mut data: [u8]) -> i32 = "FindNextFileW"
+    fn create_file(@ptr path: [u16], access: u32, share: u32, security: u64, how: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
+    fn dir_info(h: u64, class: u32, @ptr mut data: [u8], size: u32) -> i32 = "GetFileInformationByHandleEx"
     fn find_close(h: u64) -> i32 = "FindClose"
     fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW"
     fn last_error() -> u32 = "GetLastError"
@@ -223,29 +224,41 @@ pub fn query_u64(h: u64, name: str) -> Option<u64> needs { Sys } {
     .Some(std.bytes.load_u64_le(data.view_of(), 0))
 }
 
-pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64 }
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0 }
 
-/// One folder listing, names and sizes only. No file is ever opened.
+/// One folder listing, names and sizes only. The folder is opened for listing, a file never is.
+/// `twin` is the number the disk gives a file: every name of one file has the same. 0 if the disk has none.
 pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
-    let w = wide("\\\\?\\$dir\\*")
-    let data = Vec.filled<u8>(592, 0)
-    let h = Sys.find_first(w, 1, mut data, 0, 0, 2)
-    if h == BAD_HANDLE {
-        if Sys.last_error() == 2 { return .Some([]) }
-        return .None
-    }
+    let w = wide("\\\\?\\$dir")
+    // List only, shared with everyone, must exist, a folder and not what a link points to.
+    let h = Sys.create_file(w, 1, 7, 0, 3, 0x02200000, 0)
+    if h == BAD_HANDLE { return .None }
     let out: Vec<Entry> = []
+    let buf = Vec.filled<u8>(65536, 0)
+    let failed = false
     loop {
-        let attr = std.bytes.load_u32_le(data.view_of(), 0)
-        let hi = std.bytes.load_u32_le(data.view_of(), 28).to_u64()
-        let lo = std.bytes.load_u32_le(data.view_of(), 32).to_u64()
-        let name = text_at(data.view_of(), 44, 520)
-        if name != "." && name != ".." {
-            out.push(Entry { name: move name, dir: attr & 16 != 0, link: attr & 1024 != 0, size: (hi << 32) | lo })
+        // 10 is FileIdBothDirectoryInfo.
+        if Sys.dir_info(h, 10, mut buf, 65536) == 0 {
+            let e = Sys.last_error()
+            failed = e != 18 && e != 2
+            break
         }
-        if Sys.find_next(h, mut data) == 0 { break }
+        let v = buf.view_of()
+        let at: u64 = 0
+        loop {
+            let attr = std.bytes.load_u32_le(v, at + 56)
+            let name = text_at(v, at + 104, std.bytes.load_u32_le(v, at + 60).to_u64())
+            if name != "." && name != ".." {
+                let size = std.bytes.load_u64_le(v, at + 40)
+                out.push(Entry { name: move name, dir: attr & 16 != 0, link: attr & 1024 != 0, size, twin: std.bytes.load_u64_le(v, at + 96) })
+            }
+            let next = std.bytes.load_u32_le(v, at).to_u64()
+            if next == 0 { break }
+            at += next
+        }
     }
-    let _ = Sys.find_close(h)
+    let _ = Sys.close_handle(h)
+    if failed && out.is_empty() { return .None }
     .Some(move out)
 }
 

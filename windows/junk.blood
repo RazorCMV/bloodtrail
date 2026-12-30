@@ -9,6 +9,8 @@ pub struct Item {
     pub files: u64 = 0
     /// Folders Windows refused to list. Above zero, `bytes` is a lower bound.
     pub denied: u64 = 0
+    /// Files already counted, by the number the disk gives them.
+    pub twins: Set<u64> = Set.new()
 }
 
 pub const KINDS: [str; 5] = ["Temp files", "Browser cache", "Discord cache", "GPU shader cache", "Recycle bin"]
@@ -83,7 +85,7 @@ pub fn places() -> Vec<Item> needs { bloodtrail.sys.Sys } {
 
 /// Adds up file sizes under `it.path`, listing at most `budget` folders per call. True when finished.
 /// `todo` holds the folders still to visit and must start empty. Links are not followed.
-/// A file with several names on the disk counts once per name: Windows does not say so in a folder listing.
+/// A file with several names on the disk counts once.
 pub fn step(mut it: Item, mut todo: Vec<str>, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
     if it.path.is_empty() { return true }
     if todo.is_empty() { todo.push(it.path.clone()) }
@@ -98,7 +100,7 @@ pub fn step(mut it: Item, mut todo: Vec<str>, budget: u64) -> bool needs { blood
         let sum = it.bytes.unwrap_or(0)
         for e in es {
             if e.dir { if !e.link { todo.push("$dir\\${e.name}") } } else {
-                sum += e.size
+                if e.twin == 0 || it.twins.insert(e.twin) { sum += e.size }
                 it.files += 1
             }
         }
