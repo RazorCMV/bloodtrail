@@ -21,7 +21,8 @@ jobs:
           b=$(find "$RUNNER_TEMP/blood" -type f -name blood -perm +111 | head -1); dirname "$b" >> "$GITHUB_PATH"; "$b" --version
       - run: bash macos/build.sh test
       - run: bash macos/build.sh release
-      - run: cd out/macos/dist && tar -czf mac.tgz BloodTrail-mac.zip bt tryclean
+      - run: bash macos/widgets/build.sh release && mv out/widgets/BloodTrail-widgets-mac.zip out/macos/dist/
+      - run: cd out/macos/dist && tar -czf mac.tgz BloodTrail-mac.zip BloodTrail-widgets-mac.zip bt tryclean
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: out/macos/dist/mac.tgz, retention-days: 14 }
   try:
@@ -42,6 +43,14 @@ jobs:
         run: bash macos/tools/issues.sh
       - name: Cleaning takes nothing else
         run: bash tools/clean.sh out/macos/dist/tryclean
+      - name: Widgets
+        # GitHub's Intel machines have no real graphics card, and Apple's Metal stops any SwiftUI Canvas there, so they only check the parts.
+        run: |
+          mkdir w && ditto -x -k out/macos/dist/BloodTrail-widgets-mac.zip w; a="w/Blood Trail Widgets.app"; codesign --verify --deep --strict "$a"; lipo "$a/Contents/MacOS/Desktop" -verify_arch arm64 x86_64
+          nm -u "$a/Contents/MacOS/Desktop" | grep -E '_unlinkat|_kill$|_connect$' && { echo "The widgets must not delete, stop or connect."; exit 1; }
+          [ "$(uname -m)" = arm64 ] || exit 0
+          bash macos/widgets/build.sh test; cp out/widgets/preview.png window-widgets.png
+          open "$a"; sleep 8; p=$(pgrep -x Desktop); s=$(ps -o time= -p $p); sleep 20; echo "20 s: $s to $(ps -o time= -p $p)"; footprint $p | head -3; screencapture -x window-desktop.png || true; kill $p
       - name: Work while open and while hidden
         run: |
           cat > hide.swift <<'S'

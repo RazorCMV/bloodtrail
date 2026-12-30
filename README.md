@@ -64,6 +64,8 @@ Download the file for your system from [Releases](../../releases).
 
 **Linux, beta** (64-bit Intel or AMD, Ubuntu 24.04 or a system as new): unpack `BloodTrail-linux-x86_64.tar.gz` and run `./BloodTrail` in the folder. Keep the files together: the fonts and the drawing library lie beside the program. It needs a Vulkan driver, which current desktops have. It has only run on GitHub's test machines, which have no graphics card, so [tell me](../../issues) how it works on yours.
 
+**Mac desktop widgets, optional**: unzip `BloodTrail-widgets-mac.zip` and open `Blood Trail Widgets.app`, a separate small app made by [BowTiedSwan](https://github.com/BowTiedSwan). It puts live tiles on the desktop, and macOS blocks it the first time in the same way. [More about them](macos/widgets/README.md).
+
 ## How light it is
 
 | | Windows 11 | Mac, Apple silicon | Mac, Intel | Linux |
