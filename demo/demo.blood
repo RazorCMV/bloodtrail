@@ -64,6 +64,20 @@ fn starters() -> Vec<bloodtrail.startup.Item> {
     out
 }
 
+/// A made-up list of files that would go. Nothing here touches the disk.
+fn list_of(kind: str, junk: Vec<bloodtrail.junk.Item>) -> bloodtrail.clean.Job {
+    let j = bloodtrail.clean.Job { phase: .Ready, kind: kind.clone() }
+    j.spots.push(bloodtrail.clean.Spot { label: "NVIDIA", root: "C:\\Users\\you\\AppData\\Local\\NVIDIA\\DXCache", way: .Whole, owners: [] })
+    let many: u64 = 0
+    for it in junk { if it.kind == kind { many += it.files; j.bytes += it.bytes ?? 0 } }
+    for i in 0..many {
+        let size = 268 * MB * 24 / (24 + i) + wave(i, 3, 2) * MB
+        j.files.push(bloodtrail.clean.File { spot: 0, path: "${(7310 + i * 4177) % 9000 + 1000}a9${(311 + i * 97) % 900 + 100}bd241.nvph", size, id: i + 1 })
+        if i < 500 { j.shown.push(i) }
+    }
+    j
+}
+
 /// A point on the iris, `share` of the way round.
 fn seg(share: f32) -> (f32, f32) { let a = A0 + SPAN * share; (CX + 215.0 * std.f32.cos(a), CY + 215.0 * std.f32.sin(a)) }
 
@@ -73,14 +87,14 @@ struct Beat { at: u64, x: f32, y: f32, click: bool }
 fn script() -> Vec<Beat> {
     let b: Vec<Beat> = []
     let t: u64 = 0
-    let p: [(u64, f32, f32, bool); 30] = [
+    let p: [(u64, f32, f32, bool); 33] = [
         (3000, 612.0, 474.0, false), (900, seg(0.150).0, seg(0.150).1, false), (800, seg(0.200).0, seg(0.200).1, false), (1000, seg(0.232).0, seg(0.232).1, false),
         (1500, 834.0, 488.0, true), (2300, 772.0, 488.0, true),
         (1500, 100.0, 745.0, true), (4300, 60.0, 74.0, true),
         (2100, 588.0, 25.0, true), (2600, 180.0, 263.0, true), (3400, 180.0, 263.0, true),
         (1000, 860.0, 236.0, true), (1500, 462.0, 236.0, true),
         (1300, 1220.0, 393.0, true), (2300, 492.0, 501.0, true), (3300, 772.0, 501.0, true),
-        (1700, 652.0, 25.0, true), (3800, seg(0.35).0, seg(0.35).1, false), (900, seg(0.72).0, seg(0.72).1, false), (1300, 110.0, 745.0, true), (3500, 60.0, 74.0, true),
+        (1700, 652.0, 25.0, true), (3800, seg(0.35).0, seg(0.35).1, false), (900, seg(0.72).0, seg(0.72).1, false), (1300, 110.0, 745.0, true), (2500, 254.0, 764.0, true), (2800, 254.0, 764.0, true), (2800, 772.0, 501.0, true), (1500, 60.0, 74.0, true),
         (2200, 728.0, 25.0, true), (3000, seg(0.17).0, seg(0.17).1, false), (900, seg(0.5).0, seg(0.5).1, false), (1300, 80.0, 716.0, true), (2300, 492.0, 501.0, true),
         (2300, 516.0, 25.0, true), (900, 1120.0, 600.0, false), (2600, 612.0, 474.0, false), (1200, 1120.0, 640.0, false),
     ]
@@ -166,6 +180,7 @@ pub fn main() -> u8 {
             // What the real program would ask the system for.
             match s.wish {
                 .Look => s.dialog.windows = .Some(1)
+                .Weigh => s.job = list_of(s.picked, s.junk)
                 .Close => { s.dialog.left = s.dialog.targets.len(); turn(mut s, .Waiting); closing = now + 900 }
                 .Switch => { for i in 0..s.startup.len() { if s.startup[i].id() == s.dialog.key { s.startup[i].on = .Some(s.dialog.turn_on) } }; s.dialog = Dialog {} }
                 _ => {}

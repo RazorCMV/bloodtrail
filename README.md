@@ -38,6 +38,8 @@ It changes something only when you click and confirm: closing an app, switching 
 
 ## Cleaning
 
+![The list of files that would go, before anything is deleted](docs/clean.png)
+
 Deleted files are gone for good; they don't go to the recycle bin. So the rules are strict:
 
 | | What can go |
