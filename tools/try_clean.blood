@@ -1,0 +1,32 @@
+/// Only for the cleaning checks: cleans a made-up home, never a real one. Never part of a release.
+/// It drops every folder without `bt-fake` in its true address before it even looks.
+namespace bloodtrail.tryclean
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } { provide { bloodtrail.sys.Sys } {
+        let a = std.os.args()
+        let go = a[a.len() - 1].clone()
+        let items: Vec<bloodtrail.junk.Item> = []
+        for it in bloodtrail.junk.places() {
+            if (bloodtrail.sys.real(it.path) ?? "").contains("bt-fake") { items.push(bloodtrail.junk.Item { kind: it.kind.clone(), label: it.label.clone(), path: it.path.clone(), bytes: .None }) }
+        }
+        let jobs: Vec<bloodtrail.clean.Job> = []
+        for k in bloodtrail.junk.KINDS {
+            let j = bloodtrail.clean.start(items, k)
+            while !bloodtrail.clean.look(mut j, 20) {}
+            for t in j.spots { if !t.root.contains("bt-fake") { std.sys.Stdio.write_out("NOT FAKE ${t.root}\n")?; return } }
+            for f in j.files { std.sys.Stdio.write_out("would\t$k\t${bloodtrail.clean.full(j, f)}\n")? }
+            for x in j.notes { std.sys.Stdio.write_out("note\t$k\t$x\n")? }
+            jobs.push(move j)
+        }
+        std.sys.Stdio.write_out("ready\n")?
+        if !go.contains("bt-fake") { return }
+        // The script changes things behind our back in the meantime, then lets us go on.
+        for _i in 0..300u64 { if bloodtrail.sys.real(go).is_some() { break }; std.time.sleep(std.time.millis(100)) }
+        for i in 0..jobs.len() {
+            bloodtrail.clean.begin(mut jobs[i])
+            while !bloodtrail.clean.wipe(mut jobs[i], 20) {}
+            std.sys.Stdio.write_out("done\t${jobs[i].kind}\t${jobs[i].gone}\t${jobs[i].left}\t${jobs[i].freed}\n")?
+        }
+    } }
+}

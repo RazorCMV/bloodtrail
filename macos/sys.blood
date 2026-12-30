@@ -19,7 +19,11 @@ pub extern service Sys {
     fn temp(mut out: [u8]) -> u64 = "bt_temp"
     fn exists(p: [u8]) -> i32 = "bt_exists"
     fn dir_open(p: [u8]) -> u64 = "bt_dir_open"
-    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32, mut twin: u64) -> u64 = "bt_dir_next"
+    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32, mut twin: u64, mut id: u64, mut age: u64) -> u64 = "bt_dir_next"
+    fn real(p: [u8], mut out: [u8]) -> u64 = "bt_real"
+    fn wipe(root: [u8], p: [u8], id: u64, age: u64, really: i32, mut room: u64) -> i32 = "bt_wipe"
+    fn unfold(root: [u8], p: [u8]) -> i32 = "bt_unfold"
+    fn held(root: [u8], mut out: [u8]) -> i64 = "bt_held"
     fn dir_close(d: u64) = "bt_dir_close"
     fn agent(p: [u8], mut out: [u8], mut flags: u32) -> u64 = "bt_agent"
     fn disabled(mut out: [u8]) -> i64 = "bt_disabled"
@@ -141,7 +145,7 @@ pub fn connections(list: Option<Vec<bloodtrail.model.Proc>>) -> (Vec<bloodtrail.
     (move out, complete)
 }
 
-pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0 }
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub age: u64 = 0 }
 
 /// One folder listing, names and sizes only. `twin` is the same for every name of one file, and 0 if it has only one. `.None` if macOS refused.
 pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
@@ -153,16 +157,64 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
         let size: u64 = 0
         let kind: u32 = 0
         let twin: u64 = 0
-        let n = Sys.dir_next(d, mut buf, mut size, mut kind, mut twin)
+        let id: u64 = 0
+        let age: u64 = 0
+        let n = Sys.dir_next(d, mut buf, mut size, mut kind, mut twin, mut id, mut age)
         if n == 0 { break }
         let name = text(buf, n)
         // A name that is not text cannot be opened by name, so it is not followed.
         let link = kind == 2 || name.is_empty()
-        out.push(Entry { name: move name, dir: kind == 1, link, size, twin })
+        out.push(Entry { name: move name, dir: kind == 1, link, size, twin, id, age })
     }
     Sys.dir_close(d)
     .Some(move out)
 }
+
+pub const SLASH: str = "/"
+pub const BIN: str = "the Trash"
+
+/// `name` is in small letters: `google chrome helper` belongs to `google chrome`, `archive` not to `arc`.
+pub fn is_program(name: str, owner: str) -> bool {
+    if !name.starts_with(owner) { return false }
+    if name.len() == owner.len() { return true }
+    let c = name.byte(owner.len())
+    !(c >= 'a' && c <= 'z')
+}
+pub fn starts(path: str, with: str) -> bool { path.starts_with(with) }
+
+/// What programs hold open under a folder. `.None` if that cannot be told.
+pub fn held(root: str) -> Option<Vec<str>> needs { Sys } {
+    let b = Vec.filled<u8>(1048576, 0)
+    let n = Sys.held(root, mut b)
+    if n < 0 { return .None }
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..n.to_u64() {
+        if b[i] != 0 { continue }
+        out.push(std.text.from_utf8_slice(b.view_of()[from..i]) catch { Malformed => { return .None } })
+        from = i + 1
+    }
+    .Some(move out)
+}
+
+/// The true address of a folder that is not itself a link.
+pub fn real(path: str) -> Option<str> needs { Sys } {
+    let b = Vec.filled<u8>(4096, 0)
+    let n = Sys.real(path, mut b)
+    if n == 0 { return .None }
+    .Some(text(b, n))
+}
+
+/// Deletes one file of the list, for good, if it is still the same file and at least `age` seconds old.
+/// Without `really` it only makes sure that it could. How much room that made, `.None` if it stays.
+pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
+    let room: u64 = 0
+    if Sys.wipe(root, path, id, age, if really { 1 } else { 0 }, mut room) == 0 { return .None }
+    .Some(room)
+}
+
+/// Removes one folder if it is empty.
+pub fn unfold(root: str, path: str) -> bool needs { Sys } { Sys.unfold(root, path) != 0 }
 
 pub fn exists(path: str) -> bool needs { Sys } { Sys.exists(path) != 0 }
 

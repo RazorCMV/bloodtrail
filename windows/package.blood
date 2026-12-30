@@ -11,7 +11,7 @@ Package {
             "GlobalMemoryStatusEx", "GetSystemTimes", "GetSystemTimeAsFileTime", "NtQuerySystemInformation",
             "VirtualAlloc", "VirtualFree", "RtlMoveMemory", "OpenProcess", "CloseHandle", "QueryFullProcessImageNameW",
             "GetExtendedTcpTable", "RegOpenKeyExW", "RegCloseKey", "RegEnumKeyExW", "RegEnumValueW", "RegQueryValueExW",
-            "FindFirstFileExW", "CreateFileW", "GetFileInformationByHandleEx", "FindClose", "GetLastError", "GetDiskFreeSpaceExW", "SHQueryRecycleBinW",
+            "FindFirstFileExW", "CreateFileW", "GetFileInformationByHandleEx", "GetFinalPathNameByHandleW", "GetFileInformationByHandle", "SetFileInformationByHandle", "FindClose", "GetLastError", "GetDiskFreeSpaceExW", "SHQueryRecycleBinW",
             "ExpandEnvironmentStringsW", "GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW", "GetCurrentProcessId",
             "FindWindowExW", "GetWindowThreadProcessId", "IsIconic", "IsWindowVisible", "GetWindow", "PostMessageW", "GetProcessTimes",
             "TerminateProcess", "SetEnvironmentVariableW", "RegCreateKeyExW", "RegSetValueExW",

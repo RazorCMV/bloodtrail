@@ -195,13 +195,16 @@ uint64_t bt_env(const uint8_t *p, size_t n, uint8_t *out, size_t cap) {
 // 0 nothing there, 1 something, 2 a folder itself and not a link to one.
 int32_t bt_exists(const uint8_t *p, size_t n) { char c[PATH_MAX]; struct stat s; return cpath(p, n, c) && lstat(c, &s) == 0 ? (S_ISDIR(s.st_mode) ? 2 : 1) : 0; }
 
+#include "wipe.h"
+
 // Folder listing: names and sizes only. No file is opened here.
 uint64_t bt_dir_open(const uint8_t *p, size_t n) { char c[PATH_MAX]; return cpath(p, n, c) ? (uint64_t)(uintptr_t)opendir(c) : 0; }
 void bt_dir_close(uint64_t d) { if (d) closedir((DIR *)(uintptr_t)d); }
 
 // Length of the next name, 0 at the end. `kind`: 0 file, 1 folder, 2 link. `size` is the space it takes on the disk.
 // `twin` is the same number for every name of one file, and 0 if it has only one name.
-uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin) {
+// `id` is the file's number on its disk. `age` is 0 for anything that is not yours or not a plain file or folder.
+uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin, uint64_t *id, uint64_t *age) {
     struct dirent *e;
     while ((e = readdir((DIR *)(uintptr_t)d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -210,6 +213,7 @@ uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint3
         memcpy(out, e->d_name, n);
         *size = (uint64_t)s.st_blocks * 512; *kind = S_ISDIR(s.st_mode) ? 1 : S_ISLNK(s.st_mode) ? 2 : 0;
         *twin = *kind == 0 && s.st_nlink > 1 ? (uint64_t)s.st_ino ^ ((uint64_t)s.st_dev << 40) : 0;
+        *id = (uint64_t)s.st_ino; *age = s.st_uid == getuid() && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? bt_age(&s) : 0;
         return n;
     }
     return 0;
@@ -368,4 +372,20 @@ int32_t bt_kill(uint32_t pid, uint64_t born) {
         if (poll(&q, 1, left) <= 0 && syscall(SYS_pidfd_send_signal, h, SIGKILL, NULL, 0) != 0 && errno != ESRCH) out = 0;
     }
     close(h); return out;
+}
+
+// Files and folders under `root` that any program of yours has open, each ended by a zero. -1 if that cannot be told.
+int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
+    DIR *d = opendir("/proc"); if (!d) return -1;
+    struct dirent *e; size_t at = 0; int ok = 1; char l[PATH_MAX];
+    while (ok && (e = readdir(d))) {
+        uint32_t pid = pid_of(e->d_name); if (!pid) continue;
+        char p[64]; snprintf(p, sizeof p, "/proc/%u/cwd", pid); ssize_t r = readlink(p, l, sizeof l - 1);
+        if (r > 0) { l[r] = 0; ok = bt_note(l, root, rn, out, cap, &at); }
+        snprintf(p, sizeof p, "/proc/%u/fd", pid); DIR *q = opendir(p); if (!q) continue;
+        struct dirent *g;
+        while (ok && (g = readdir(q))) { r = readlinkat(dirfd(q), g->d_name, l, sizeof l - 1); if (r > 0) { l[r] = 0; ok = bt_note(l, root, rn, out, cap, &at); } }
+        closedir(q);
+    }
+    closedir(d); return ok ? (int64_t)at : -1;
 }

@@ -2,7 +2,7 @@
 namespace bloodtrail.app
 
 @derive(Copy, Eq) pub enum Page { Trail, Tasks, Junk, Startup, Autopsy, Kind }
-@derive(Copy, Eq) pub enum Hit { Nothing, Tab(u64), Memory, Cpu, App(u64), Kind(u64), Item(u64), Row(u64), Sort(u64), Rest, Back, Shut(u64), Yes, No }
+@derive(Copy, Eq) pub enum Hit { Nothing, Tab(u64), Memory, Cpu, App(u64), Kind(u64), Item(u64), Row(u64), Sort(u64), Rest, Back, Shut(u64), Clean, Yes, No }
 @derive(Copy, Eq) pub enum Msg { Hover(Hit), Click(Hit), Scroll(i64), Step(i64), Open }
 
 /// One coloured part of the iris.
@@ -12,9 +12,9 @@ pub struct Part { pub key: str, pub amount: f64 }
 pub struct Dial { pub whole: f64 = 0.0, pub used: f64 = 0.0, pub parts: Vec<Part> = [] }
 
 /// The question or answer on top of the page.
-@derive(Copy, Eq) pub enum Ask { Nothing, Close, Force, Waiting, Closed, Stuck, Switch, Fixed, Failed }
-/// What the main loop has to do in the system next. Only a yes in the window sets the last three.
-@derive(Copy, Eq) pub enum Wish { Nothing, Look, Close, Force, Switch }
+@derive(Copy, Eq) pub enum Ask { Nothing, Close, Force, Waiting, Closed, Stuck, Switch, Fixed, Failed, Clean, Cleaning, Cleaned }
+/// What the main loop has to do in the system next. Only a yes in the window sets the last four.
+@derive(Copy, Eq) pub enum Wish { Nothing, Look, Weigh, Halt, Close, Force, Switch, Clean }
 
 pub struct Dialog {
     pub ask: Ask = .Nothing
@@ -63,6 +63,8 @@ pub struct State {
     /// The folders are to be measured, the first time or again.
     pub junk_on: bool = false
     pub junk_done: bool = false
+    /// What can be cleaned on the open page of junk, and how far it has got.
+    pub job: bloodtrail.clean.Job = bloodtrail.clean.Job {}
     pub startup: Vec<bloodtrail.startup.Item> = []
     pub self_mem: Option<u64> = .None
 }
@@ -153,7 +155,7 @@ fn scroll_max(s: State) -> u64 {
         .Trail => over(s.order.len(), ROWS)
         .Startup => (over(s.startup.len(), NAMES) + 4) / 5
         .Autopsy => if index_of(s, s.picked) is .Some(i) { over(s.snap.apps[i].conns.len(), FIT) } else { 0 }
-        .Kind => over(folders(s, s.picked).len(), FIT)
+        .Kind => over(if s.job.phase == .Ready { s.job.shown.len() } else { folders(s, s.picked).len() }, FIT)
         .Junk => 0
         .Tasks => over(task_lines(s).len(), TASK_ROWS)
     }
@@ -251,6 +253,7 @@ pub fn hit(s: State, x: f32, y: f32) -> Hit {
     if s.page == .Autopsy && in_box(x, y, 28.0, 734.0, 200.0, 38.0) && index_of(s, s.picked) is .Some(i) {
         return if s.snap.apps[i].guard.is_empty() { .Shut(i) } else { .Nothing }
     }
+    if s.page == .Kind && in_box(x, y, 28.0, 734.0, 300.0, 38.0) { return if clean_word(s).is_empty() { .Nothing } else { .Clean } }
     if in_box(x, y, 488.0, 8.0, 62.0, 34.0) { return .Tab(0) }
     if in_box(x, y, 558.0, 8.0, 62.0, 34.0) { return .Tab(1) }
     if in_box(x, y, 628.0, 8.0, 56.0, 34.0) { return .Tab(2) }
@@ -959,7 +962,7 @@ fn junk_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     if s.junk_done && some { headline(s, mut v, mut n, g, size, "OF JUNK", worst, "takes", "the most space") } else {
         headline(s, mut v, mut n, g, size, "OF JUNK", "", if s.junk_done { "Nothing was found" } else { "Still measuring" }, "")
     }
-    mono(mut v, mut n, g, 36.0, 506.0, 13.0, dim(), "cleaning is coming soon, nothing is deleted")
+    mono(mut v, mut n, g, 36.0, 506.0, 13.0, dim(), "click one to see what can go")
     let look = if s.hover.is_empty() { worst.clone() } else { s.hover.clone() }
     if some {
         let share = bloodtrail.model.permille(kind_sum(s.junk, look).0, d.whole.to_u64())
@@ -985,6 +988,40 @@ fn junk_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         if r > 0 { before += count }
     }
     note(mut v, mut n, g, 1248.0, 676.0, "one thread is one folder")
+}
+
+/// The word on the button of a junk page. Empty if there is nothing to press.
+pub fn clean_word(s: State) -> str {
+    match s.job.phase {
+        .Idle => if s.junk_done && bloodtrail.clean.can(s.junk, s.picked) && kind_sum(s.junk, s.picked).0 > 0 { "SEE WHAT CAN GO" } else { "" }
+        .Ready => if s.job.files.len() > 0 { "DELETE ${bloodtrail.model.bytes_text(s.job.bytes)}" } else { "" }
+        _ => ""
+    }
+}
+
+/// The end of a long address, which says more than its start.
+pub fn tail(p: str, max: u64) -> str {
+    let n = letters(p)
+    if n <= max { return p.clone() }
+    let cut = prefix(p, n - max + 3)
+    "...${p[cut..p.len()]}"
+}
+
+/// The files that would go, biggest first, in place of the folders.
+fn going(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
+    let total = s.job.shown.len()
+    mono(mut v, mut n, g, 660.0, 78.0, 13.0, dim(), "THESE FILES WOULD GO, BIGGEST FIRST")
+    mono_end(mut v, mut n, g, 1246.0, 78.0, 13.0, dim(), "${s.job.files.len()} files")
+    if total == 0 { mono(mut v, mut n, g, 660.0, 425.0, 17.0, bone(), "Nothing here can go right now."); return }
+    let from = first_row(s)
+    let seen = std.num.min(total - from, FIT)
+    for j in 0..seen {
+        let f = s.job.files[s.job.shown[from + j]]
+        let y = 110.0 + j.to_f32() * 21.0
+        mono(mut v, mut n, g, 660.0, y, 13.0, bone(), tail(bloodtrail.clean.full(s.job, f), 70))
+        mono_end(mut v, mut n, g, 1246.0, y, 13.0, dim(), bloodtrail.model.bytes_text(f.size))
+    }
+    if total > FIT { mono_end(mut v, mut n, g, 1246.0, 768.0, 13.0, dim(), if s.job.files.len() > total { "the $total biggest, scroll for more" } else { "${from + 1} to ${from + seen} of $total, scroll for more" }) }
 }
 
 fn kind_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
@@ -1020,7 +1057,21 @@ fn kind_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
             }
         }
     }
-    mono(mut v, mut n, g, 40.0, 764.0, 13.0, dim(), "CLEANING: COMING SOON. This version deletes nothing.")
+    let word = clean_word(s)
+    if !word.is_empty() {
+        mark(mut v, mut n, g, s.art, 48.0, 740.0, 210.0, 28.0)
+        mono_mid(mut v, mut n, g, 153.0, 759.0, 15.0, bone(), word)
+        if s.job.phase == .Idle { mono(mut v, mut n, g, 286.0, 759.0, 13.0, dim(), "This only looks. Nothing is deleted.") }
+    } else {
+        let why = match s.job.phase {
+            .Look => "Looking: ${s.job.files.len()} files so far. Nothing is deleted."
+            .Idle => if !s.junk_done || bloodtrail.clean.can(s.junk, kind) || list.len() == 0 { "" } else { bloodtrail.junk.about(kind) }
+            _ => "Nothing here can go right now."
+        }
+        mono(mut v, mut n, g, 40.0, 764.0, 13.0, dim(), why)
+    }
+    for q in 0..std.num.min(s.job.notes.len(), 5) { mono(mut v, mut n, g, 40.0, 648.0 + q.to_f32() * 17.0, 13.0, dim(), clip(s.job.notes[q], 74)) }
+    if s.job.phase == .Ready { going(s, mut v, mut n, g); return }
     let lines: Vec<(str, str)> = []
     for i in list {
         let it = s.junk[i]
@@ -1099,6 +1150,9 @@ pub fn words(d: Dialog) -> Words {
         }
         .Fixed => Words { title: d.name.clone(), lines: ["This entry is set for all users or by a policy.", "Changing it needs admin rights,", "and BLOOD TRAIL never asks for them.", "", bloodtrail.sys.FIXED_BY.clone()], no: "OK" }
         .Failed => Words { title: "${d.name} DID NOT CHANGE", lines: ["${bloodtrail.sys.SYSTEM} did not accept the change,", "or the entry is no longer there."], no: "OK" }
+        .Clean => Words { title: "DELETE ${bloodtrail.model.bytes_text(d.mem)}?", lines: ["${d.left} files of: ${d.name}", "", "They are gone for good and do not go to ${bloodtrail.sys.BIN}.", bloodtrail.junk.about(d.name), "Files that are in use stay."], yes: "DELETE THEM" }
+        .Cleaning => Words { title: "CLEANING", lines: ["${d.done.reached + d.done.refused} of ${d.left} files", "${bloodtrail.model.bytes_text(d.mem)} freed so far"], no: "STOP" }
+        .Cleaned => Words { title: "${bloodtrail.model.bytes_text(d.mem)} FREED", lines: ["${d.done.reached} files deleted.", if d.done.refused > 0 { "${d.done.refused} stay: in use, changed, or protected." } else { "" }, if d.done.reached + d.done.refused < d.left { "You stopped it before the end." } else { "" }], no: "OK" }
         .Nothing => Words { title: "", lines: [] }
     }
 }
@@ -1190,6 +1244,7 @@ fn go(mut s: State, p: Page) {
     // Coming back from the folders of one kind is not a new look.
     if p == .Junk && s.page != .Kind { s.junk_on = true }
     s.page = p
+    s.job = bloodtrail.clean.Job {}
     s.age = 0
     s.fresh = true
     s.scroll = 0
@@ -1219,7 +1274,13 @@ fn turn(mut s: State, a: Ask) {
 
 /// A click while a dialog is open.
 fn reply(mut s: State, yes: bool) {
-    if !yes { s.dialog = Dialog {}; s.wish = .Nothing; return }
+    if !yes {
+        // Stopping ends the work first; its result is still shown.
+        if s.dialog.ask == .Cleaning { s.wish = .Halt; return }
+        s.dialog = Dialog {}
+        s.wish = .Nothing
+        return
+    }
     if !s.dialog.ready { return }
     match s.dialog.ask {
         .Close => match s.dialog.windows {
@@ -1230,6 +1291,7 @@ fn reply(mut s: State, yes: bool) {
         .Stuck => { if s.dialog.done.refused == 0 { turn(mut s, .Force) } }
         .Force => s.wish = .Force
         .Switch => s.wish = .Switch
+        .Clean => s.wish = .Clean
         _ => {}
     }
 }
@@ -1291,6 +1353,11 @@ pub fn update(mut s: State, m: Msg) {
             .Kind(i) => { s.picked = KINDS[i].clone(); go(mut s, .Kind) }
             .Shut(i) => ask_close(mut s, i)
             .Item(i) => ask_switch(mut s, i)
+            .Clean => {
+                if clean_word(s).is_empty() { return }
+                if s.job.phase == .Idle { s.wish = .Weigh; return }
+                s.dialog = Dialog { ask: .Clean, name: s.picked.clone(), mem: s.job.bytes, left: s.job.files.len() }
+            }
             .Back => { if s.page == .Autopsy { go(mut s, s.origin) } else { if s.page == .Kind { go(mut s, .Junk) } } }
             _ => {}
         }
@@ -1325,6 +1392,13 @@ fn carry_out(mut s: State) needs { bloodtrail.sys.Sys } {
     s.wish = .Nothing
     match w {
         .Nothing => {}
+        .Weigh => { s.scroll = 0; s.job = bloodtrail.clean.start(s.junk, s.picked) }
+        .Clean => {
+            bloodtrail.clean.begin(mut s.job)
+            s.dialog.mem = 0
+            turn(mut s, .Cleaning)
+        }
+        .Halt => cleaned(mut s)
         .Look => s.dialog.windows = .Some(bloodtrail.act.windows(s.dialog.targets).len())
         .Close | .Force => {
             s.dialog.left = s.dialog.targets.len()
@@ -1341,6 +1415,20 @@ fn carry_out(mut s: State) needs { bloodtrail.sys.Sys } {
             if ok && now_on == .Some(want) { s.dialog = Dialog {} } else { turn(mut s, .Failed) }
         }
     }
+}
+
+fn count_cleaned(mut s: State) {
+    s.dialog.mem = s.job.freed
+    s.dialog.done = bloodtrail.act.Done { reached: s.job.gone, refused: s.job.left }
+}
+
+/// The result, and a fresh measurement of what is left.
+fn cleaned(mut s: State) {
+    count_cleaned(mut s)
+    s.job = bloodtrail.clean.Job {}
+    s.junk_on = true
+    s.scroll = 0
+    turn(mut s, .Cleaned)
 }
 
 fn toggle(mut s: State, i: u64) {
@@ -1409,6 +1497,7 @@ pub fn main() -> u8 {
                 looked = now
                 // Nobody sees a hidden window, so it is kept up to date only roughly.
                 let seen = bloodtrail.sys.seen() || s.dialog.ask != .Nothing
+                if s.job.phase == .Work { bloodtrail.clean.recheck(mut s.job) }
                 if seen || now >= sampled + 10000 || now < sampled {
                     sampled = now
                     take(mut s, mut scan, me)
@@ -1448,11 +1537,18 @@ pub fn main() -> u8 {
                 }
                 w.invalidate()
             }
+            let cleaning = s.job.phase == .Look || s.job.phase == .Work
+            if s.job.phase == .Look { while ms() < now + 12 && !bloodtrail.clean.look(mut s.job, 20) {} }
+            if s.job.phase == .Work {
+                while ms() < now + 12 && !bloodtrail.clean.wipe(mut s.job, 20) {}
+                if s.job.phase == .Done { cleaned(mut s) } else { count_cleaned(mut s) }
+            }
+            if cleaning { w.invalidate() }
             let kind = w.step_host_with(s, mut sh, draw)
             if !(kind is ui.engine.FrameKind.Idle) { let _ = sh.present(mut w, kind, w.wants_frame()) }
             let after = ms()
             let holding = s.dialog.ask != .Nothing && !s.dialog.ready
-            let wait = if busy || s.wish != .Nothing { 1 } else { if moving || holding { 12 } else { if looked + 1000 > after { looked + 1000 - after } else { 1 } } }
+            let wait = if busy || cleaning || s.wish != .Nothing { 1 } else { if moving || holding { 12 } else { if looked + 1000 > after { looked + 1000 - after } else { 1 } } }
             open = {
                 let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 16)
                 sh.poll_inputs_with(wait, mut into, mut w, mut s, type_, draw, on)

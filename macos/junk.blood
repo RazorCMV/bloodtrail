@@ -1,4 +1,4 @@
-/// Sizes of folders that programs can rebuild. Reads names and sizes only, and never deletes.
+/// Folders that programs can rebuild, their sizes, and the rules for cleaning them. Nothing here deletes.
 /// Folders that make macOS ask for permission (Safari, other apps' containers) are left out.
 namespace bloodtrail.junk
 
@@ -127,4 +127,57 @@ pub fn measure(mut it: Item) needs { bloodtrail.sys.Sys } {
 pub fn recycle() -> Item needs { bloodtrail.sys.Sys } {
     let home = bloodtrail.sys.home()
     Item { kind: KINDS[4].clone(), label: "Your Trash", path: if home.is_empty() { "" } else { "$home/.Trash" }, bytes: .None }
+}
+
+/// How a folder may be cleaned. What is not named here is never touched. Developer tools have their own
+/// commands for that, and some of them need what they keep.
+pub fn way(it: Item) -> bloodtrail.clean.Way {
+    match it.kind {
+        "Temp files" => if it.label == "Your temp folder" { .Old } else { .Never }
+        "Browser cache" | "Discord cache" => if owners(it).is_empty() { .Never } else { .Whole }
+        _ => .Never
+    }
+}
+
+/// First words of a label, and the program that fills the folder.
+const PROGRAMS: [(str, str); 12] = [
+    ("Chrome", "google chrome"), ("Edge", "microsoft edge"), ("Brave", "brave browser"), ("Vivaldi", "vivaldi"), ("Yandex", "yandex"),
+    ("Opera", "opera"), ("Arc", "arc"), ("Firefox", "firefox"), ("Zen", "zen"), ("Discord", "discord"),
+    ("Discord PTB", "discord ptb"), ("Discord Canary", "discord canary"),
+]
+
+/// Programs that must be closed first.
+pub fn owners(it: Item) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in PROGRAMS { if it.label.starts_with(p.0) { out.push(p.1.clone()) } }
+    out
+}
+
+pub fn games(_it: Item) -> bool { false }
+pub fn is_game(_path: str) -> bool { false }
+
+/// Folder names a cache can have. The last part of the true address must be one of them.
+const CACHES: [str; 6] = ["Cache", "Code Cache", "GPUCache", "ShaderCache", "GrShaderCache", "cache2"]
+
+/// The last check before a folder is cleaned: does its true address look the way such a folder must?
+/// A temp folder that someone pointed at their documents does not.
+pub fn fits(it: Item, real: str) -> bool {
+    if way(it) == .Old { return real.contains("/var/folders/") && real.ends_with("/T") }
+    if way(it) != .Whole { return false }
+    for c in CACHES { if real.ends_with("/$c") { return true } }
+    false
+}
+
+/// Things in the temp folder that are never touched: hidden ones and the system's own.
+pub fn spared(name: str) -> bool { name.starts_with(".") || name.starts_with("com.apple.") }
+
+/// What cleaning a kind means, and why a kind is not cleaned.
+pub fn about(kind: str) -> str {
+    match kind {
+        "Temp files" => "Only things nobody touched for a week."
+        "Developer cache" => "Shown only. Clean it with the tool that made it."
+        "Trash" => "Your own files. Empty it in Finder."
+        "Discord cache" => "Pictures load again when you open a chat."
+        _ => "Sites load a little slower the first time."
+    }
 }

@@ -181,13 +181,16 @@ uint64_t bt_temp(uint8_t *out, size_t cap) { @autoreleasepool { return put([NSTe
 // 0 nothing there, 1 something, 2 a folder itself and not a link to one.
 int32_t bt_exists(const uint8_t *p, size_t n) { char c[PATH_MAX]; struct stat s; return cpath(p, n, c) && lstat(c, &s) == 0 ? (S_ISDIR(s.st_mode) ? 2 : 1) : 0; }
 
+#include "wipe.h"
+
 // Folder listing: names and sizes only. No file is ever opened.
 uint64_t bt_dir_open(const uint8_t *p, size_t n) { char c[PATH_MAX]; return cpath(p, n, c) ? (uint64_t)(uintptr_t)opendir(c) : 0; }
 void bt_dir_close(uint64_t d) { if (d) closedir((DIR *)(uintptr_t)d); }
 
 // Length of the next name, 0 at the end. `kind`: 0 file, 1 folder, 2 link. `size` is the space it takes on the disk.
 // `twin` is the same number for every name of one file, and 0 if it has only one name.
-uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin) {
+// `id` is the file's number on its disk. `age` is 0 for anything that is not yours or not a plain file or folder.
+uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin, uint64_t *id, uint64_t *age) {
     struct dirent *e;
     while ((e = readdir((DIR *)(uintptr_t)d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -196,6 +199,7 @@ uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint3
         memcpy(out, e->d_name, n);
         *size = (uint64_t)s.st_blocks * 512; *kind = S_ISDIR(s.st_mode) ? 1 : S_ISLNK(s.st_mode) ? 2 : 0;
         *twin = *kind == 0 && s.st_nlink > 1 ? (uint64_t)s.st_ino ^ ((uint64_t)(uint32_t)s.st_dev << 40) : 0;
+        *id = (uint64_t)s.st_ino; *age = s.st_uid == getuid() && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? bt_age(&s) : 0;
         return n;
     }
     return 0;
@@ -269,4 +273,24 @@ int64_t bt_mic(uint64_t *out, size_t cap) {
         free(o); return (int64_t)n;
     }
     return -1;
+}
+
+// Files and folders under `root` that any program of yours has open, each ended by a zero. -1 if that cannot be told.
+int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
+    int n = proc_listpids(PROC_UID_ONLY, getuid(), NULL, 0); if (n <= 0) return -1;
+    n += 256 * (int)sizeof(pid_t); pid_t *p = malloc((size_t)n); if (!p) return -1;
+    n = proc_listpids(PROC_UID_ONLY, getuid(), p, n); size_t at = 0; int ok = n > 0;
+    for (int i = 0; ok && i < n / (int)sizeof *p; i++) {
+        if (p[i] <= 0) continue;
+        struct proc_vnodepathinfo v; if (proc_pidinfo(p[i], PROC_PIDVNODEPATHINFO, 0, &v, sizeof v) == (int)sizeof v) ok = bt_note(v.pvi_cdir.vip_path, root, rn, out, cap, &at);
+        int m = proc_pidinfo(p[i], PROC_PIDLISTFDS, 0, NULL, 0); if (m <= 0) continue;
+        m += 32 * (int)sizeof(struct proc_fdinfo); struct proc_fdinfo *f = malloc((size_t)m); if (!f) { ok = 0; break; }
+        m = proc_pidinfo(p[i], PROC_PIDLISTFDS, 0, f, m);
+        for (int k = 0; ok && k < m / (int)sizeof *f; k++) {
+            struct vnode_fdinfowithpath w; if (f[k].proc_fdtype != PROX_FDTYPE_VNODE) continue;
+            if (proc_pidfdinfo(p[i], f[k].proc_fd, PROC_PIDFDVNODEPATHINFO, &w, sizeof w) == (int)sizeof w) ok = bt_note(w.pvip.vip_path, root, rn, out, cap, &at);
+        }
+        free(f);
+    }
+    free(p); return ok ? (int64_t)at : -1;
 }

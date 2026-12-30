@@ -1,4 +1,4 @@
-/// Sizes of folders that programs can rebuild. Reads names and sizes only, and never deletes.
+/// Folders that programs can rebuild, their sizes, and the rules for cleaning them. Nothing here deletes.
 namespace bloodtrail.junk
 
 pub struct Item {
@@ -121,4 +121,69 @@ pub fn recycle() -> Item needs { bloodtrail.sys.Sys } {
         it.files = r.1
     }
     it
+}
+
+/// How a folder may be cleaned. What is not named here is never touched.
+pub fn way(it: Item) -> bloodtrail.clean.Way {
+    match it.kind {
+        "Temp files" => if it.label == "Your temp folder" { .Old } else { .Never }
+        "Browser cache" | "Discord cache" => if owners(it).is_empty() { .Never } else { .Whole }
+        "GPU shader cache" => .Whole
+        _ => .Never
+    }
+}
+
+/// First words of a label, and the program that fills the folder.
+const PROGRAMS: [(str, str); 11] = [
+    ("Chrome", "chrome.exe"), ("Edge", "msedge.exe"), ("Brave", "brave.exe"), ("Vivaldi", "vivaldi.exe"), ("Yandex", "browser.exe"),
+    ("Opera", "opera.exe"), ("Firefox", "firefox.exe"), ("Zen", "zen.exe"),
+    ("Discord", "discord.exe"), ("Discord PTB", "discordptb.exe"), ("Discord Canary", "discordcanary.exe"),
+]
+
+/// Programs that must be closed first.
+pub fn owners(it: Item) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in PROGRAMS { if it.label.starts_with(p.0) { out.push(p.1.clone()) } }
+    out
+}
+
+/// Whether a running game may be using it.
+pub fn games(it: Item) -> bool { it.kind == "GPU shader cache" && owners(it).is_empty() }
+
+/// `path` is in small letters.
+pub fn is_game(path: str) -> bool {
+    for s in ["\\steamapps\\common\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\gog galaxy\\games\\", "\\gog games\\", "\\ea games\\", "\\ubisoft game launcher\\games\\"] {
+        if path.contains(s) && !path.contains("\\launcher\\") { return true }
+    }
+    false
+}
+
+/// Folder names a cache can have. The last part of the true address must be one of them.
+const CACHES: [str; 10] = ["cache", "code cache", "gpucache", "shadercache", "grshadercache", "cache2", "dxcache", "glcache", "dxccache", "d3dscache"]
+
+/// The last check before a folder is cleaned: does its true address look the way such a folder must?
+/// A temp folder that someone pointed at their documents does not.
+pub fn fits(it: Item, real: str) -> bool {
+    let low = std.text.lower(real)
+    let parts = low.split("\\")
+    if parts.len() < 5 { return false }
+    let last = parts[parts.len() - 1].clone()
+    if way(it) == .Old { return low.ends_with("\\appdata\\local\\temp") }
+    if way(it) != .Whole { return false }
+    for c in CACHES { if last == c { return true } }
+    false
+}
+
+/// Things in the temp folder that are never touched.
+pub fn spared(_name: str) -> bool { false }
+
+/// What cleaning a kind means, and why a kind is not cleaned.
+pub fn about(kind: str) -> str {
+    match kind {
+        "Temp files" => "Only things nobody touched for a week."
+        "GPU shader cache" => "Games may stutter once while they build it again."
+        "Recycle bin" => "Your own files. Empty it in Windows itself."
+        "Discord cache" => "Pictures load again when you open a chat."
+        _ => "Sites load a little slower the first time."
+    }
 }

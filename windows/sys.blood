@@ -1,5 +1,6 @@
-/// The only file that talks to Windows. Nothing here deletes files or connects to anything.
-/// Three calls change something, each only after a yes in the window: `ask_close`, `stop` and `write`.
+/// The only file that talks to Windows. Nothing here connects to anything.
+/// Five calls change something, each only after a yes in the window: `ask_close`, `stop`, `write`,
+/// and `wipe` and `unfold`, the only two that delete.
 namespace bloodtrail.sys
 
 @repr(C) @derive(Copy)
@@ -45,6 +46,9 @@ pub extern service Sys {
     fn create_file(@ptr path: [u16], access: u32, share: u32, security: u64, how: u32, flags: u32, template: u64) -> u64 = "CreateFileW"
     fn dir_info(h: u64, class: u32, @ptr mut data: [u8], size: u32) -> i32 = "GetFileInformationByHandleEx"
     fn find_close(h: u64) -> i32 = "FindClose"
+    fn final_path(h: u64, @ptr mut out: [u16], n: u32, flags: u32) -> u32 = "GetFinalPathNameByHandleW"
+    fn file_info(h: u64, @ptr mut data: [u8]) -> i32 = "GetFileInformationByHandle"
+    fn set_info(h: u64, class: u32, @ptr data: [u8], size: u32) -> i32 = "SetFileInformationByHandle"
     fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW"
     fn last_error() -> u32 = "GetLastError"
     fn disk_free(@ptr path: [u16], mut avail: u64, mut total: u64, mut free: u64) -> i32 = "GetDiskFreeSpaceExW"
@@ -224,10 +228,11 @@ pub fn query_u64(h: u64, name: str) -> Option<u64> needs { Sys } {
     .Some(std.bytes.load_u64_le(data.view_of(), 0))
 }
 
-pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0 }
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub age: u64 = 0 }
 
 /// One folder listing, names and sizes only. The folder is opened for listing, a file never is.
-/// `twin` is the number the disk gives a file: every name of one file has the same. 0 if the disk has none.
+/// `twin` and `id` are the number the disk gives a file: every name of one file has the same. 0 if the disk has none.
+/// `age` is the time since it was made, written or changed in any way, whichever is latest, in seconds.
 pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     let w = wide("\\\\?\\$dir")
     // List only, shared with everyone, must exist, a folder and not what a link points to.
@@ -236,6 +241,7 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     let out: Vec<Entry> = []
     let buf = Vec.filled<u8>(65536, 0)
     let failed = false
+    let time = now()
     loop {
         // 10 is FileIdBothDirectoryInfo.
         if Sys.dir_info(h, 10, mut buf, 65536) == 0 {
@@ -250,7 +256,7 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
             let name = text_at(v, at + 104, std.bytes.load_u32_le(v, at + 60).to_u64())
             if name != "." && name != ".." {
                 let size = std.bytes.load_u64_le(v, at + 40)
-                out.push(Entry { name: move name, dir: attr & 16 != 0, link: attr & 1024 != 0, size, twin: std.bytes.load_u64_le(v, at + 96) })
+                out.push(Entry { name: move name, dir: attr & 16 != 0, link: attr & 1024 != 0, size, twin: std.bytes.load_u64_le(v, at + 96), id: std.bytes.load_u64_le(v, at + 96), age: age_of(time, latest(v, at)) })
             }
             let next = std.bytes.load_u32_le(v, at).to_u64()
             if next == 0 { break }
@@ -260,6 +266,86 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     let _ = Sys.close_handle(h)
     if failed && out.is_empty() { return .None }
     .Some(move out)
+}
+
+fn latest(v: [u8], at: u64) -> u64 { std.num.max(std.bytes.load_u64_le(v, at + 8), std.num.max(std.bytes.load_u64_le(v, at + 24), std.bytes.load_u64_le(v, at + 32))) }
+
+/// Whole seconds. A time in the future or none at all counts as just now.
+fn age_of(time: u64, last: u64) -> u64 { if last == 0 || last >= time { 0 } else { (time - last) / 10000000 } }
+
+pub const SLASH: str = "\\"
+pub const BIN: str = "the Recycle bin"
+
+/// `name` is in small letters. Windows gives full file names, so only the exact one counts.
+pub fn is_program(name: str, owner: str) -> bool { name == owner }
+pub fn starts(path: str, with: str) -> bool { std.text.lower(path).starts_with(std.text.lower(with)) }
+
+/// Files held open under a folder. Windows needs no list: `wipe` cannot open a file that anyone else has open.
+pub fn held(_root: str) -> Option<Vec<str>> { .Some([]) }
+
+fn where_is(h: u64) -> str needs { Sys } {
+    let buf = Vec.filled<u16>(4096, 0)
+    let n = Sys.final_path(h, mut buf, 4096, 0)
+    if n == 0 || n >= 4096 { return "" }
+    text(buf.view_of(), n.to_u64())
+}
+
+/// The true address of a folder that is not itself a link, on a disk of this PC.
+pub fn real(path: str) -> Option<str> needs { Sys } {
+    let w = wide("\\\\?\\$path")
+    let h = Sys.create_file(w, 0x80, 7, 0, 3, 0x02200000, 0)
+    if h == BAD_HANDLE { return .None }
+    let info = Vec.filled<u8>(52, 0)
+    let ok = Sys.file_info(h, mut info) != 0
+    let at = where_is(h)
+    let _ = Sys.close_handle(h)
+    let attr = std.bytes.load_u32_le(info.view_of(), 0)
+    // `\\?\C:\...` and nothing else: no network folders.
+    if !ok || attr & 1040 != 16 || at.len() < 8 || !at.starts_with("\\\\?\\") || at.byte(5) != ':' { return .None }
+    .Some(at[4..at.len()].clone())
+}
+
+/// Opens one thing for deleting, alone: this fails while any program has it open. Then it checks, on the
+/// opened thing itself, that it lies exactly where the list says and is not a link or a file kept in a cloud.
+fn seize(root: str, path: str, folder: bool) -> Option<(u64, Vec<u8>)> needs { Sys } {
+    let full = "\\\\?\\$root\\$path"
+    let w = wide(full)
+    let h = Sys.create_file(w, 0x10080, 0, 0, 3, if folder { 0x02200000 } else { 0x00200000 }, 0)
+    if h == BAD_HANDLE { return .None }
+    let info = Vec.filled<u8>(52, 0)
+    let ok = Sys.file_info(h, mut info) != 0
+    let attr = std.bytes.load_u32_le(info.view_of(), 0)
+    // 0x441400: a link, offline, or fetched from a cloud when opened.
+    if !ok || (attr & 16 != 0) != folder || attr & 0x441400 != 0 || where_is(h) != full { let _ = Sys.close_handle(h); return .None }
+    .Some((h, move info))
+}
+
+fn drop(h: u64) -> bool needs { Sys } {
+    let yes: Vec<u8> = [1]
+    let ok = Sys.set_info(h, 4, yes, 1) != 0
+    let _ = Sys.close_handle(h)
+    ok
+}
+
+/// Deletes one file of the list, for good, if it is still the same file and at least `age` seconds old.
+/// Without `really` it only makes sure that it could.
+/// How much room that made, `.None` if it stays.
+pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
+    let .Some(f) = seize(root, path, false) else { return .None }
+    let v = f.1.view_of()
+    let same = std.bytes.load_u32_le(v, 44).to_u64() << 32 | std.bytes.load_u32_le(v, 48).to_u64()
+    let last = std.num.max(std.bytes.load_u64_le(v, 4), std.bytes.load_u64_le(v, 20))
+    if id == 0 || same != id || age_of(now(), last) < age { let _ = Sys.close_handle(f.0); return .None }
+    let size = std.bytes.load_u32_le(v, 32).to_u64() << 32 | std.bytes.load_u32_le(v, 36).to_u64()
+    let others = std.bytes.load_u32_le(v, 40) > 1
+    if !really { let _ = Sys.close_handle(f.0) } else { if !drop(f.0) { return .None } }
+    .Some(if others { 0 } else { size })
+}
+
+/// Removes one folder if it is empty. Windows itself refuses one that is not.
+pub fn unfold(root: str, path: str) -> bool needs { Sys } {
+    let .Some(f) = seize(root, path, true) else { return false }
+    drop(f.0)
 }
 
 pub fn disk(path: str) -> Option<(u64, u64)> needs { Sys } {
