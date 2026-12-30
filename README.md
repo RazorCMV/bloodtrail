@@ -4,11 +4,11 @@
 
 A CCleaner alternative that also shows what your apps do behind your back. Built from scratch in [Blood](https://blood-lang.org), for Windows, Mac and Linux (beta). Unofficial.
 
-**[Download](../../releases)** · [What it shows](#what-it-shows) · [What it never does](#what-it-never-does) · [What it can't see](#what-it-cant-see) · [Build it yourself](#build-it-yourself)
+**[Download](../../releases)** · [What it shows](#what-it-shows) · [What it never does](#what-it-never-does) · [Cleaning](#cleaning) · [What it can't see](#what-it-cant-see) · [Build it yourself](#build-it-yourself)
 
 ![The TRAIL screen: 38 servers, and which apps are talking to them](docs/trail.png)
 
-**It finds junk but doesn't delete it yet.** Cleaning comes in the next release.
+**It cleans too, carefully.** You see the list of files first, and nothing is deleted until you confirm. [What it cleans and what it leaves alone](#cleaning).
 
 The pictures here use made-up apps and addresses. The real app shows only what it reads from your computer, and says "unknown" when it can't read something.
 
@@ -16,7 +16,7 @@ The pictures here use made-up apps and addresses. The real app shows only what i
 
 - **TRAIL**: which apps use your memory and CPU, how many servers each one is connected to, and when it last used the microphone and camera. Click an app to see the server addresses.
 - **TASKS**: every app with its processes grouped together. Sort them, open the app's page, or close it.
-- **JUNK**: temp files, browser and Discord caches, the recycle bin, plus shader caches on Windows and developer caches on Mac and Linux. You see the size and the folder.
+- **JUNK**: temp files, browser and Discord caches, the recycle bin, plus shader caches on Windows and developer caches on Mac and Linux. You see the size, the folder, and which files would go before you clean.
 - **STARTUP**: what starts when you sign in. Click an item to switch it off or on.
 
 | | |
@@ -26,14 +26,33 @@ The pictures here use made-up apps and addresses. The real app shows only what i
 
 ## What it never does
 
-- It doesn't delete files.
+- It doesn't delete anything you haven't seen in a list and confirmed.
+- It doesn't touch documents, downloads or the registry.
 - It doesn't make network requests, and there is no telemetry.
 - It doesn't ask for admin rights.
 - It doesn't read passwords, cookies or browser history.
 
-It changes something only when you click and confirm: closing an app, or switching a startup item.
+It changes something only when you click and confirm: closing an app, switching a startup item, or cleaning a cache.
 
 ![The question before an app is closed](docs/close.png)
+
+## Cleaning
+
+Deleted files are gone for good; they don't go to the recycle bin. So the rules are strict:
+
+| | What can go |
+|---|---|
+| Your temp folder | Only things untouched for 7 days. A folder goes whole or stays whole: one new, open or odd file inside keeps all of it. |
+| Browser and Discord caches | Everything in the cache folder, only while that program is closed. |
+| Shader caches (Windows) | Everything, only while no game is running. Games may stutter at first while they rebuild it. |
+| Recycle bin, Windows temp folder, developer caches | Shown, never cleaned. |
+
+- Links are never followed, so a link to your documents is left alone.
+- A folder must be where such a folder belongs. If your temp setting points at your documents, it is refused.
+- If a folder holds something that looks like cookies, passwords, history or a wallet, the whole folder stays.
+- Right before a file goes, it must still be the same file as in the list. Files that are open or have changed stay.
+
+`windows/tools/clean.ps1` and `tools/clean.sh` check this in a made-up home folder full of traps.
 
 ## Install
 

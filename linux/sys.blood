@@ -1,5 +1,6 @@
-/// What the program asks of Linux, through `linux.c`. Nothing here deletes files or connects to anything.
-/// Four calls change something, each only after a yes in the window: `ask_close`, `stop`, `switch_unit` and `write_text`.
+/// What the program asks of Linux, through `linux.c`. Nothing here connects to anything.
+/// Six calls change something, each only after a yes in the window: `ask_close`, `stop`, `switch_unit`, `write_text`,
+/// and `wipe` and `unfold`, the only two that delete.
 namespace bloodtrail.sys
 
 pub extern service Sys {

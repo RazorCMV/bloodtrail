@@ -1,5 +1,5 @@
-// The only file that talks to Linux. Nothing here deletes files or connects to other machines.
-// Four calls change something, each only after a yes in the window: bt_ask, bt_kill, bt_unit and bt_write.
+// The only file that talks to Linux. Nothing here connects to other machines.
+// Six calls change something, each only after a yes in the window: bt_ask, bt_kill, bt_unit, bt_write, and bt_wipe and bt_unfold in wipe.h, the only two that delete.
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>

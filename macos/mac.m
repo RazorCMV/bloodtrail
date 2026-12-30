@@ -1,5 +1,5 @@
-// The only file that talks to macOS. Nothing here deletes files or connects to anything.
-// Three calls change something, each only after a yes in the window: bt_quit, bt_kill and bt_switch.
+// The only file that talks to macOS. Nothing here connects to anything.
+// Five calls change something, each only after a yes in the window: bt_quit, bt_kill, bt_switch, and bt_wipe and bt_unfold in wipe.h, the only two that delete.
 #import <AppKit/AppKit.h>
 #import <CoreAudio/CoreAudio.h>
 #include <arpa/inet.h>

@@ -62,3 +62,21 @@ test "switching an autostart file changes nothing else in it" {
     assert bloodtrail.startup.is_on(on) && !bloodtrail.startup.is_on(off)
     assert off == on.replace("Hidden=false", "Hidden=true")
 }
+
+fn junk(kind: str, label: str) -> bloodtrail.junk.Item { bloodtrail.junk.Item { kind: kind.clone(), label: label.clone(), path: "/x", bytes: .None } }
+
+test "only known caches may be cleaned, and only at a fitting address" {
+    let temp = junk("Temp files", "Temp folder")
+    assert bloodtrail.junk.way(temp) == .Old && bloodtrail.junk.way(junk("Trash", "Trash")) == .Never && bloodtrail.junk.way(junk("Developer cache", "npm")) == .Never
+    assert bloodtrail.junk.way(junk("Browser cache", "Someone new")) == .Never
+    assert bloodtrail.junk.fits(temp, "/tmp")
+    for p in ["/", "/home/a/Documents", "/Users/a/T", "/var/tmp", ""] { assert !bloodtrail.junk.fits(temp, p) }
+    let cache = junk("Browser cache", "Chrome Default")
+    assert bloodtrail.junk.fits(cache, "/h/Chrome/Default/Cache") && !bloodtrail.junk.fits(cache, "/h/Chrome/Default") && !bloodtrail.junk.fits(cache, "/h/MyCache")
+}
+
+test "a cache belongs to its program" {
+    assert bloodtrail.sys.is_program("chrome", "chrome") && !bloodtrail.sys.is_program("archive utility", "arc") && !bloodtrail.sys.is_program("zenity", "zen")
+    assert !bloodtrail.junk.owners(junk("Discord cache", "Discord PTB")).is_empty()
+    assert bloodtrail.junk.spared(".X11-unix") && !bloodtrail.junk.spared("old.tmp")
+}

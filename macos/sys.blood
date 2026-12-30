@@ -1,5 +1,6 @@
-/// What the program asks of macOS, through `mac.m`. Nothing here deletes files or connects to anything.
-/// Three calls change something, each only after a yes in the window: `ask_close`, `stop` and `switch_agent`.
+/// What the program asks of macOS, through `mac.m`. Nothing here connects to anything.
+/// Five calls change something, each only after a yes in the window: `ask_close`, `stop`, `switch_agent`,
+/// and `wipe` and `unfold`, the only two that delete.
 namespace bloodtrail.sys
 
 pub extern service Sys {
