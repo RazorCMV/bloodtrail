@@ -1,0 +1,99 @@
+# Builds the Linux version, then runs it on a second machine that has no wgpu-native, and compares its numbers with Linux's own tools.
+name: linux
+on:
+  push: { branches: [main], paths: [shared/**, tools/**, linux/**, licenses/**, .github/workflows/linux.yml] }
+  pull_request: { paths: [shared/**, tools/**, linux/**, licenses/**, .github/workflows/linux.yml] }
+  workflow_dispatch: {}
+permissions: { contents: read }
+concurrency: { group: linux, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: { BLOOD_CC: clang-19 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blood 0.0.25 and wgpu-native 29.0.1.1
+        run: |
+          cd "$RUNNER_TEMP"; f=blood-0.0.25-linux-x86_64.tar.gz; w=wgpu-linux-x86_64-release.zip
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v0.0.25/$f"
+          curl -fsSLO "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/$w"
+          printf '%s  %s\n' 0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84 "$f" 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a "$w" | sha256sum -c
+          mkdir blood wgpu; tar -xzf "$f" -C blood; unzip -q "$w" -d wgpu; find wgpu
+          b=$(find "$PWD/blood" -type f -name blood -perm /111 | head -1); dirname "$b" >> "$GITHUB_PATH"; "$b" --version
+          sudo mkdir -p /usr/local/include/webgpu; sudo find wgpu -name '*.h' -exec cp {} /usr/local/include/webgpu/ \;
+          sudo cp "$(find wgpu -name libwgpu_native.so)" /usr/local/lib/
+      - run: sudo apt-get update -q && sudo apt-get install -yq clang-19 lld-19 patchelf libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig1-dev
+      - run: bash linux/build.sh test
+      - run: bash linux/build.sh release
+      - name: What it needs from the system
+        run: |
+          cd out/linux/dist/BloodTrail; for f in BloodTrail libwgpu_native.so; do echo "== $f"; readelf -d "$f" | grep -E 'NEEDED|RUNPATH|RPATH'; objdump -T "$f" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1; done
+      - run: cd out/linux/dist && tar -czf linux.tgz BloodTrail-linux-x86_64.tar.gz bt try tryclean
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: out/linux/dist/linux.tgz, retention-days: 14 }
+  numbers:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: linux, path: dist }
+      - name: Libraries before anything is installed
+        run: cd dist && tar -xzf linux.tgz && tar -xzf BloodTrail-linux-x86_64.tar.gz; if ls /usr/local/lib | grep -i wgpu; then exit 1; fi; ldd BloodTrail/BloodTrail
+      - name: Report
+        run: dist/bt
+      - name: Compare with Linux
+        run: |
+          python3 -c "import socket,time; s=[socket.create_connection(('github.com',443)) for _ in range(3)]; time.sleep(25)" & sleep 2
+          bash linux/tools/verify.sh dist/bt; bash linux/tools/verify.sh dist/bt
+  changes:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: linux, path: dist }
+      - run: cd dist && tar -xzf linux.tgz && tar -xzf BloodTrail-linux-x86_64.tar.gz
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb openbox xterm pulseaudio pulseaudio-utils fonts-dejavu-core
+      - name: Cleaning takes nothing else
+        run: bash tools/clean.sh dist/tryclean
+      - name: Close, switch, listen
+        run: |
+          Xvfb :99 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 1; export DISPLAY=:99; openbox >/dev/null 2>&1 & sleep 1
+          DISPLAY=:99 bash linux/tools/try.sh dist
+  window:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: linux, path: dist }
+      - run: cd dist && tar -xzf linux.tgz && tar -xzf BloodTrail-linux-x86_64.tar.gz
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb openbox weston xterm xdotool imagemagick mesa-vulkan-drivers vulkan-tools fonts-dejavu-core
+      - name: Window
+        run: |
+          export DISPLAY=:99 HOME=$(mktemp -d) XDG_CURRENT_DESKTOP=GNOME; unset XDG_CONFIG_HOME XDG_CACHE_HOME; Xvfb :99 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 1
+          export DISPLAY=:99 HOME=$(mktemp -d); mkdir -p "$HOME/.cache/pip"; dd if=/dev/zero of="$HOME/.cache/pip/a" bs=1M count=43 2>/dev/null
+          openbox >/dev/null 2>&1 & sleep 1; xterm -e sleep 200 & dist/BloodTrail/BloodTrail > app.log 2>&1 & p=$!; sleep 9
+          if ! kill -0 $p; then wait $p; echo "ended with $?"; cat app.log; exit 1; fi
+          w=$(xdotool search --name 'BLOOD TRAIL' | tail -1); shot() { import -window root "window$1.png"; }; key() { xdotool windowactivate --sync $w key $1; sleep 3; }
+          shot 1; key 2; shot 2; key 4; shot 4; key 3; shot 3
+          dd if=/dev/zero of="$HOME/.cache/pip/b" bs=1M count=900 2>/dev/null; key 1; key 3; shot 3again
+          t() { ps -o cputimes= -p $p; }; ps -o rss,time,etime -p $p; grep Anonymous /proc/$p/smaps_rollup; key 1; sleep 3
+          j() { awk '{print $14+$15}' /proc/$p/stat; }; a=$(j); sleep 15; b=$(j); xdotool windowminimize $w; sleep 2; c=$(j); sleep 15; d=$(j); echo "15 s of 100 Hz ticks: open $((b-a)), minimised $((d-c))"
+          cat app.log; kill $p
+      - name: Window as on GNOME
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d); chmod 700 "$XDG_RUNTIME_DIR"; Xvfb :98 -screen 0 1400x900x24 >/dev/null 2>&1 &
+          weston --backend=headless --socket=wl-test >/dev/null 2>&1 & sleep 3; ls "$XDG_RUNTIME_DIR"
+          export DISPLAY=:98 WAYLAND_DISPLAY=wl-test
+          for d in GNOME other; do
+            XDG_CURRENT_DESKTOP=$d dist/BloodTrail/BloodTrail & p=$!; sleep 8
+            kill -0 $p && echo "$d: runs, windows on X11: $(xdotool search --name 'BLOOD TRAIL' | wc -l)"; kill $p; sleep 1
+          done
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: window, path: "window*.png", if-no-files-found: ignore, retention-days: 7 }

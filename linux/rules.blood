@@ -1,0 +1,116 @@
+/// How Linux names programs, and which processes make up one app.
+namespace bloodtrail.model
+
+pub fn app_key(path: str) -> str { path.clone() }
+
+pub fn file_name(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() { if path.byte(i) == '/' { from = i + 1 } }
+    path[from..path.len()].clone()
+}
+
+pub fn stem(path: str) -> str { file_name(path) }
+
+/// Processes that start everything else. Ancestry stops here.
+fn is_shell(name: str) -> bool {
+    match name {
+        "systemd" | "init" | "kthreadd" | "gnome-shell" | "gnome-session-binary" | "plasmashell" | "kwin_wayland" | "kwin_x11" | "cinnamon" | "xfce4-session" | "xfce4-panel" | "sway" | "Hyprland" | "cosmic-comp" => true
+        _ => false
+    }
+}
+
+/// Programs and the system share /usr/bin, so the parts of the system are known by name or by their own folders.
+fn is_app(p: Proc, root: str) -> bool {
+    let .Some(path) = p.path else { return false }
+    for s in [root.clone(), "/lib/systemd/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/usr/lib/polkit-1/", "/usr/lib/xorg/"] { if path.starts_with(s) { return false } }
+    match file_name(path) {
+        "sh" | "dash" | "bash" | "zsh" | "fish" | "sudo" | "su" | "login" | "bwrap" | "dbus-daemon" | "dbus-broker" | "dbus-broker-launch" | "pipewire" | "pipewire-pulse" | "wireplumber" | "pulseaudio" | "gnome-keyring-daemon" | "Xwayland" | "Xorg" | "ssh-agent" | "gpg-agent" => false
+        _ => true
+    }
+}
+
+/// A game started by Steam is its own app, not part of Steam.
+fn stands_alone(p: Proc) -> bool {
+    if p.path is .Some(path) { path.contains("/steamapps/common/") } else { false }
+}
+
+/// For each process, the index of the app it belongs to: its topmost ancestor that is not part of the system.
+pub fn owners(ps: Vec<Proc>, root: str) -> Vec<Option<u64>> {
+    let ix: Map<u32, u64> = Map.new()
+    for i in 0..ps.len() { ix.insert(ps[i].pid, i) }
+    let out: Vec<Option<u64>> = []
+    for i in 0..ps.len() {
+        let best: Option<u64> = .None
+        let cur = i
+        let depth: u64 = 0
+        while depth < 64 && ps[i].readable {
+            if is_shell(ps[cur].name) { break }
+            if is_app(ps[cur], root) { best = .Some(cur) }
+            if stands_alone(ps[cur]) { break }
+            let .Some(up) = ix.lookup(ps[cur].ppid) else { break }
+            // A parent younger than its child means the pid was reused.
+            if up == cur || ps[up].created > ps[cur].created || ps[up].pid <= 1 { break }
+            cur = up
+            depth += 1
+        }
+        out.push(best)
+    }
+    out
+}
+
+/// Closing any of these takes the desktop down.
+fn is_vital(name: str) -> bool {
+    match name {
+        "Xorg" | "Xwayland" | "dbus-daemon" | "dbus-broker" | "pipewire" | "wireplumber" => true
+        _ => is_shell(name) || name.is_empty()
+    }
+}
+
+/// Reads `n` records of 24 bytes: pid, 4 or 6, 0, port, address. Loopback and unset addresses are skipped.
+pub fn parse_linux_tcp(mut out: Vec<Conn>, b: [u8], n: u64) {
+    for i in 0..n {
+        let at = i * 24
+        if at + 24 > b.len { break }
+        let pid = b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+        let r = at + 4
+        let port = port_be(b, r + 2)
+        if b[r] == 4 || mapped_v4(b, r + 4) {
+            let a = if b[r] == 4 { r + 4 } else { r + 16 }
+            if v4_outside(b, a) { out.push(Conn { pid, addr: v4_text(b, a), port }) }
+        } else {
+            let s = v6_text(b, r + 4)
+            if s != "::1" && s != "::" { out.push(Conn { pid, addr: move s, port }) }
+        }
+    }
+}
+
+/// Who records from a microphone, from what `pactl` says about recordings and about sources.
+/// Recording what the speakers play (a "monitor") is not a microphone, and a paused recording hears nothing.
+pub fn recorders(said: str, sources: str) -> Vec<u32> {
+    let monitors: Set<str> = Set.new()
+    for l in sources.split("\n") {
+        let p = l.split("\t")
+        if p.len() > 1 && p[1].ends_with(".monitor") { let _ = monitors.insert(p[0].clone()) }
+    }
+    let out: Vec<u32> = []
+    for part in said.split("Source Output #") {
+        let mic = false
+        let live = true
+        let pid: Option<u64> = .None
+        for l in part.split("\n") {
+            let t = std.text.trim(l)
+            if t.starts_with("Source: ") { mic = !monitors.contains(t[8..t.len()].clone()) }
+            if t == "Corked: yes" { live = false }
+            if t.starts_with("application.process.id = \"") && t.len() > 27 { pid = number(t[26..t.len() - 1].clone()) }
+        }
+        if mic && live { if pid is .Some(n) { if n > 0 && n < 4294967296 { out.push(n.to_u32()) } } }
+    }
+    out
+}
+
+fn number(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 12 { return .None }
+    let n: u64 = 0
+    for i in 0..s.len() { let c = s.byte(i); if c < 48 || c > 57 { return .None }; n = n * 10 + (c - 48).to_u64() }
+    .Some(n)
+}

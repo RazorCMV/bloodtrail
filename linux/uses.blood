@@ -1,0 +1,17 @@
+/// Microphone and camera. Linux keeps no history of them, so only a use happening now can be shown.
+namespace bloodtrail.scan
+
+fn uses(mut apps: Vec<bloodtrail.model.App>) needs { bloodtrail.sys.Sys } {
+    let mics = bloodtrail.sys.mic_pids() ?? []
+    let cams = bloodtrail.sys.cam_pids()
+    for i in 0..apps.len() {
+        let mic = false
+        let cam = false
+        for m in apps[i].members {
+            if mics.contains(m.pid) { mic = true }
+            if cams.contains(m.pid) { cam = true }
+        }
+        if mic { apps[i].mic = .InUse }
+        if cam { apps[i].cam = .InUse }
+    }
+}

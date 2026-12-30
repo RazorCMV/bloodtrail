@@ -7,6 +7,8 @@ namespace bloodtrail.startup
 
 pub struct Item {
     pub name: str, pub from: str, pub on: Option<bool>
+    /// How it starts, if not at sign in. Always empty here: scheduled tasks are not listed.
+    pub when: str = ""
     pub how: How = .Fixed
     /// Where its switch lives in your part of the registry.
     pub place: str = ""

@@ -50,7 +50,30 @@ test "launchctl answers in both of its styles" {
     assert bloodtrail.startup.is_off(s, "com") == .None
 }
 
+test "agents that wait to be asked are left out" {
+    assert bloodtrail.startup.when(1) == .Some("") && bloodtrail.startup.when(5) == .Some("") && bloodtrail.startup.when(6) == .Some("scheduled")
+    assert bloodtrail.startup.when(8) == .Some("watching") && bloodtrail.startup.when(0) == .None && bloodtrail.startup.when(2) == .None
+}
+
 test "agents are shown without the company part" {
     assert bloodtrail.startup.short("com.veertu.anka.addons.locale") == "anka.addons.locale"
     assert bloodtrail.startup.short("com.a.b") == "b" && bloodtrail.startup.short("runner-provisioner") == "runner-provisioner"
+}
+
+fn junk(kind: str, label: str) -> bloodtrail.junk.Item { bloodtrail.junk.Item { kind: kind.clone(), label: label.clone(), path: "/x", bytes: .None } }
+
+test "only known caches may be cleaned, and only at a fitting address" {
+    let temp = junk("Temp files", "Your temp folder")
+    assert bloodtrail.junk.way(temp) == .Old && bloodtrail.junk.way(junk("Trash", "Trash")) == .Never && bloodtrail.junk.way(junk("Developer cache", "npm")) == .Never
+    assert bloodtrail.junk.way(junk("Browser cache", "Someone new")) == .Never
+    assert bloodtrail.junk.fits(temp, "/private/var/folders/ab/cd/T")
+    for p in ["/", "/home/a/Documents", "/Users/a/T", "/var/tmp", ""] { assert !bloodtrail.junk.fits(temp, p) }
+    let cache = junk("Browser cache", "Chrome Default")
+    assert bloodtrail.junk.fits(cache, "/h/Chrome/Default/Cache") && !bloodtrail.junk.fits(cache, "/h/Chrome/Default") && !bloodtrail.junk.fits(cache, "/h/MyCache")
+}
+
+test "a cache belongs to its program" {
+    assert bloodtrail.sys.is_program("google chrome helper", "google chrome") && !bloodtrail.sys.is_program("archive utility", "arc") && !bloodtrail.sys.is_program("zenity", "zen")
+    assert !bloodtrail.junk.owners(junk("Discord cache", "Discord PTB")).is_empty()
+    assert bloodtrail.junk.spared(".X11-unix") && !bloodtrail.junk.spared("old.tmp")
 }

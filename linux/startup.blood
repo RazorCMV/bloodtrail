@@ -1,0 +1,153 @@
+/// Programs that start when you sign in: autostart files, and services and timers that programs installed for your user.
+/// System services are not listed, and neither are the parts of the desktop that hide themselves from such lists.
+namespace bloodtrail.startup
+
+/// How an entry can be switched. `Store` is not used here.
+@derive(Copy, Eq) pub enum How { Fixed, Switch, Store }
+
+pub struct Item {
+    pub name: str, pub from: str, pub on: Option<bool>
+    /// How it starts, if not at sign in: "scheduled".
+    pub when: str = ""
+    pub how: How = .Fixed
+    /// The file that counts now. Yours is made on the first switch, so this can change.
+    pub place: str = ""
+    /// The file's name.
+    pub value: str = ""
+}
+
+const AUTO: str = "autostart"
+const UNIT: str = "your services"
+
+pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.value}" }
+
+/// One value from the main part of an autostart file. The last one counts.
+pub fn value(body: str, key: str) -> Option<str> {
+    let out: Option<str> = .None
+    let main = false
+    for l in body.split("\n") {
+        let t = std.text.trim(l)
+        if t.starts_with("[") { main = t == "[Desktop Entry]"; continue }
+        if !main { continue }
+        let at = t.find("=") catch { NotFound => { continue } }
+        if std.text.trim(t[0..at].clone()) == key { out = .Some(std.text.trim(t[at + 1..t.len()].clone())) }
+    }
+    out
+}
+
+pub fn is_on(body: str) -> bool {
+    value(body, "Hidden") != .Some("true") && value(body, "X-GNOME-Autostart-enabled") != .Some("false")
+}
+
+fn has(list: str, desktop: str) -> bool {
+    for d in desktop.split(":") { if !d.is_empty() { for w in list.split(";") { if w == d { return true } } } }
+    false
+}
+
+/// Whether the entry is meant for this desktop. `desktop` is a list such as `ubuntu:GNOME`.
+pub fn meant_for(body: str, desktop: str) -> bool {
+    if value(body, "OnlyShowIn") is .Some(l) { return has(l, desktop) }
+    if value(body, "NotShowIn") is .Some(l) { return !has(l, desktop) }
+    true
+}
+
+/// The same file, switched. Everything else in it stays as it was.
+pub fn switched(body: str, on: bool) -> str {
+    let out = ""
+    let main = false
+    let first = true
+    for l in body.split("\n") {
+        let t = std.text.trim(l)
+        if t.starts_with("[") { main = t == "[Desktop Entry]" }
+        let key = if main { std.text.trim(t[0..(t.find("=") catch { NotFound => 0 })].clone()) } else { "" }
+        if key == "Hidden" || (on && key == "X-GNOME-Autostart-enabled") { continue }
+        if !first { out.push("\n") }
+        first = false
+        out.push(l)
+        if t == "[Desktop Entry]" { out.push("\nHidden=${if on { "false" } else { "true" }}") }
+    }
+    out
+}
+
+fn desktop_files(mut out: Vec<Item>, mut seen: Set<str>, dir: str, mine: bool) needs { bloodtrail.sys.Sys } {
+    if !bloodtrail.sys.exists(dir) { return }
+    let .Some(es) = bloodtrail.sys.list(dir) else { return }
+    let desktop = bloodtrail.sys.env("XDG_CURRENT_DESKTOP")
+    for e in es {
+        if e.dir || !e.name.ends_with(".desktop") || seen.contains(e.name) { continue }
+        // A file of yours stands in for the one of the same name for all users.
+        let _ = seen.insert(e.name.clone())
+        let place = "$dir/${e.name}"
+        let .Some(body) = bloodtrail.sys.read_text(place) else { continue }
+        if !meant_for(body, desktop) || (!mine && value(body, "NoDisplay") == .Some("true")) { continue }
+        let name = value(body, "Name") ?? e.name[0..e.name.len() - 8].clone()
+        out.push(Item { name: move name, from: AUTO.clone(), on: .Some(is_on(body)), how: if mine && e.link { .Fixed } else { .Switch }, place: move place, value: e.name.clone() })
+    }
+}
+
+/// Names that `folder` starts, from the links in its `.wants` folders.
+fn wanted(mut out: Set<str>, folder: str) needs { bloodtrail.sys.Sys } {
+    if !bloodtrail.sys.exists(folder) { return }
+    let .Some(es) = bloodtrail.sys.list(folder) else { return }
+    for e in es {
+        if !e.dir || !(e.name.ends_with(".wants") || e.name.ends_with(".requires")) { continue }
+        if bloodtrail.sys.list("$folder/${e.name}") is .Some(ls) { for l in ls { let _ = out.insert(l.name.clone()) } }
+    }
+}
+
+fn units(mut out: Vec<Item>) needs { bloodtrail.sys.Sys } {
+    let own = "${bloodtrail.sys.own_folder("XDG_CONFIG_HOME", ".config")}/systemd/user"
+    let mine: Set<str> = Set.new()
+    let all: Set<str> = Set.new()
+    wanted(mut mine, own)
+    wanted(mut all, "/etc/systemd/user")
+    let seen: Set<str> = Set.new()
+    for dir in [own.clone(), "${bloodtrail.sys.own_folder("XDG_DATA_HOME", ".local/share")}/systemd/user"] {
+        if !bloodtrail.sys.exists(dir) { continue }
+        let .Some(es) = bloodtrail.sys.list(dir) else { continue }
+        for e in es {
+            let timer = e.name.ends_with(".timer")
+            // A name with @ is a pattern for services, not a service.
+            if e.dir || !(timer || e.name.ends_with(".service")) || e.name.contains("@") || seen.contains(e.name) { continue }
+            let _ = seen.insert(e.name.clone())
+            let place = "$dir/${e.name}"
+            let on = mine.contains(e.name) || all.contains(e.name)
+            if !on {
+                // Without this part nothing can switch it on: another service or timer calls it.
+                let .Some(body) = bloodtrail.sys.read_text(place) else { continue }
+                if !body.contains("[Install]") { continue }
+            }
+            let short = e.name[0..e.name.len() - if timer { 6 } else { 8 }].clone()
+            // systemctl would remove a linked file altogether, so that one is left alone.
+            let how: How = if e.link || all.contains(e.name) { .Fixed } else { .Switch }
+            out.push(Item { name: move short, from: UNIT.clone(), on: .Some(on), when: if timer { "scheduled" } else { "" }, how, place: move place, value: e.name.clone() })
+        }
+    }
+}
+
+fn own_dir() -> str needs { bloodtrail.sys.Sys } { "${bloodtrail.sys.own_folder("XDG_CONFIG_HOME", ".config")}/autostart" }
+
+pub fn items() -> Vec<Item> needs { bloodtrail.sys.Sys } {
+    let out: Vec<Item> = []
+    if bloodtrail.sys.home().is_empty() { return out }
+    let seen: Set<str> = Set.new()
+    desktop_files(mut out, mut seen, own_dir(), true)
+    let all = bloodtrail.sys.env("XDG_CONFIG_DIRS")
+    if all.is_empty() { all = "/etc/xdg" }
+    for d in all.split(":") { if d.starts_with("/") { desktop_files(mut out, mut seen, "$d/autostart", false) } }
+    units(mut out)
+    out
+}
+
+/// Switches one entry for your own sign-in. An entry for all users stays as it is: a switched copy in your folder takes its place.
+/// False if it has gone, cannot be switched, or Linux refused.
+pub fn set(id: str, on: bool) -> bool needs { bloodtrail.sys.Sys } {
+    for it in items() {
+        if it.id() != id { continue }
+        if it.how != .Switch { return false }
+        if it.from == UNIT { return bloodtrail.sys.switch_unit(it.value, on) }
+        let .Some(body) = bloodtrail.sys.read_text(it.place) else { return false }
+        return bloodtrail.sys.write_text(own_dir(), it.value, switched(body, on))
+    }
+    false
+}

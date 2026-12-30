@@ -1,0 +1,71 @@
+﻿# Cleans a made-up home full of traps and checks that nothing else is gone. Real files are never touched:
+# every path is inside a new folder named bt-fake-..., and the program under test drops all others.
+param([Parameter(Mandatory)][string]$Exe)
+$ErrorActionPreference='Stop'
+Add-Type @'
+using System;using System.IO;using System.Runtime.InteropServices;
+public static class Age{
+[DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr CreateFileW(string p,uint a,uint s,IntPtr x,uint d,uint f,IntPtr t);
+[DllImport("kernel32",SetLastError=true)]static extern bool SetFileInformationByHandle(IntPtr h,int c,long[] b,int n);
+[DllImport("kernel32")]static extern bool CloseHandle(IntPtr h);
+public static void Set(string p,int days){long t=DateTime.Now.AddDays(-days).ToFileTime();IntPtr h=CreateFileW(p,0x100,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+if(h==(IntPtr)(-1)||!SetFileInformationByHandle(h,0,new long[]{t,t,t,t,0},40))throw new Exception("age "+p);CloseHandle(h);}}
+'@
+$X=Join-Path ([IO.Path]::GetTempPath()) ("bt-fake-"+[guid]::NewGuid().ToString('N').Substring(0,8)); $H="$X\home"; $L="$H\AppData\Local"; $T="$L\Temp"
+function F($p,$n=1000){ [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)); [IO.File]::WriteAllBytes($p,(New-Object byte[] $n)) }
+function J($p,$to){ [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)); [void](New-Item -ItemType Junction -Path $p -Target $to) }
+$docs="$H\Documents"; F "$docs\thesis.docx"; F "$docs\photos\cat.jpg"; F "$docs\keep.bin" 5000
+# The temp folder.
+$go=@("$T\old.tmp","$T\oldset\a.txt","$T\oldset\in\b.txt","$T\OLD set ю.txt","$T\hard.tmp")
+$stay=@("$T\new.tmp","$T\mixed\old.txt","$T\mixed\new.txt","$T\withlink\old.txt","$T\open\held.txt","$T\open\other.txt","$T\purse\wallet.dat","$T\purse\old.txt","$T\changed.tmp","$T\swapped.tmp","$T\turned\x.txt","$T\future.tmp")
+($go+$stay | ? { $_ -notmatch 'hard\.tmp$' }) | % { F $_ }
+[void](New-Item -ItemType HardLink -Path "$T\hard.tmp" -Target "$docs\keep.bin"); J "$T\withlink\docs" $docs; J "$T\doclink" $docs
+# Browsers and Discord: passwords and history lie right beside the caches.
+$V="$L\Vivaldi\User Data"; $go+="$V\Default\Cache\Cache_Data\f_01","$V\Default\Code Cache\js\x_0","$V\Default\GPUCache\data_1","$V\ShaderCache\data_0"
+$stay+="$V\Default\Cookies","$V\Default\History","$V\Default\Login Data","$V\Local State","$V\Profile 1\Cache\Cookies","$V\Profile 1\Cache\f_02","$V\Default\Cache\Cache_Data\late\n_1"
+$go[-4..-1]+$stay[-7..-1] | % { F $_ }; J "$V\Profile 2\Cache" $docs; J "$V\Default\Cache\deeper" $docs
+$B="$L\BraveSoftware\Brave-Browser\User Data"; F "$B\Default\Cache\f_03"; $stay+="$B\Default\Cache\f_03"
+$Z="$L\zen\Profiles\ab.default"; $go+="$Z\cache2\entries\AA"; $stay+="$Z\cookies.sqlite"; F $go[-1]; F $stay[-1]
+$D="$H\AppData\Roaming\discordptb"; $go+="$D\Cache\Cache_Data\f_04"; $stay+="$D\Local Storage\token"; F $go[-1]; F $stay[-1]
+$N="$L\AMD\DxCache"; F "$N\shader.bin"
+Get-ChildItem $T -Recurse -Force | ? { !$_.LinkType -or $_.LinkType -eq 'HardLink' } | sort { -$_.FullName.Length } | % { [Age]::Set($_.FullName, 30) }
+Get-ChildItem $T -Recurse -Force | ? { $_.LinkType -eq 'Junction' } | % { [Age]::Set($_.FullName, 30) }
+[Age]::Set("$T\new.tmp",6); [Age]::Set("$T\mixed\new.txt",1); [Age]::Set("$T\future.tmp",-30)
+[void][IO.Directory]::CreateDirectory("$X\bin"); Copy-Item "$env:SystemRoot\System32\PING.EXE" "$X\bin\brave.exe"
+$own=Start-Process "$X\bin\brave.exe" '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
+$held=[IO.File]::Open("$T\open\held.txt",'Open','Read','ReadWrite,Delete')
+$bad=0; function Ok($what,$yes){ if($yes){"  ok   $what"}else{"  BAD  $what";$script:bad++} }
+function Run($temp,$arg){ $i=New-Object Diagnostics.ProcessStartInfo $Exe,"`"$arg`""; $i.UseShellExecute=$false; $i.RedirectStandardOutput=$true; $i.StandardOutputEncoding=[Text.Encoding]::UTF8
+  $i.EnvironmentVariables['TEMP']=$temp; $i.EnvironmentVariables['TMP']=$temp; $i.EnvironmentVariables['LOCALAPPDATA']=$L; $i.EnvironmentVariables['APPDATA']="$H\AppData\Roaming"; $i.EnvironmentVariables['USERPROFILE']=$H; [Diagnostics.Process]::Start($i) }
+function All { $s=New-Object Collections.Generic.HashSet[string]; $q=New-Object Collections.Stack; $q.Push($H)
+  while($q.Count){ foreach($e in (New-Object IO.DirectoryInfo $q.Pop()).GetFileSystemInfos()){ if($e.Attributes -band 1024){[void]$s.Add($e.FullName+'>')}elseif($e.Attributes -band 16){$q.Push($e.FullName)}else{[void]$s.Add($e.FullName)} } }; ,$s }
+try {
+  # A temp setting that points at documents.
+  $p=Run $docs 'look'; $o=$p.StandardOutput.ReadToEnd(); Ok 'a temp setting that points at documents is refused' ($o -match 'unusual place' -and $o -notmatch "would\tTemp")
+  $before=All
+  $p=Run $T "$X\go"; $lines=@(); while(($s=$p.StandardOutput.ReadLine()) -ne $null -and $s -ne 'ready'){ $lines+=$s }
+  $after=All; Ok 'looking deletes nothing' ($before.SetEquals($after))
+  Ok 'a program that is open keeps its cache' (($lines -match 'note\tBrowser cache\tBrave.*open').Count -gt 0)
+  $would=@($lines | ? { $_ -like 'would*' } | % { ($_ -split "`t")[2] })
+  # Between the look and the yes: one file is written to, one is swapped for another, one folder becomes a link, one file is new.
+  [IO.File]::AppendAllText("$T\changed.tmp",'x'); [IO.File]::Delete("$T\swapped.tmp"); F "$T\swapped.tmp"; [Age]::Set("$T\swapped.tmp",30)
+  [IO.Directory]::Delete("$T\turned",$true); [void][IO.Directory]::CreateDirectory("$docs\trap"); F "$docs\trap\x.txt"; J "$T\turned" "$docs\trap"; $stay=$stay | ? { $_ -ne "$T\turned\x.txt" }; $stay+="$docs\trap\x.txt"
+  F "$V\Default\Cache\Cache_Data\f_new"; $stay+="$V\Default\Cache\Cache_Data\f_new"
+  $before=All; [void][IO.Directory]::CreateDirectory("$X\go"); $rest=$p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $after=All
+  $gone=@($before | ? { !$after.Contains($_) })
+  $game=($lines -match 'note\tGPU shader cache\t.*game is running').Count -gt 0
+  if(!$game){ $go+="$N\shader.bin" }
+  # Files that came to a cache after the look stay; those seen in the look go.
+  $go+="$V\Default\Cache\Cache_Data\late\n_1"; $stay=$stay | ? { $_ -ne "$V\Default\Cache\Cache_Data\late\n_1" }
+  Ok "exactly the expected files are gone ($($gone.Count) of $($before.Count))" (!(Compare-Object ($gone | sort) ($go | sort)))
+  Compare-Object ($gone | sort) ($go | sort) | % { "       $($_.SideIndicator) $($_.InputObject)" }
+  $lost=@($stay+"$docs\thesis.docx","$docs\photos\cat.jpg","$docs\keep.bin" | ? { !(Test-Path -LiteralPath $_) }); Ok "every trap is still there ($($stay.Count+3))" (!$lost); $lost | % { "       lost $_" }
+  Ok 'the list shown is the list deleted' (!(@($gone | ? { $would -notcontains $_ })))
+  Ok 'an emptied old folder is removed' (!(Test-Path "$T\oldset")); Ok 'cache folders themselves stay' (Test-Path "$V\Default\Cache\Cache_Data")
+  Ok 'a second name frees nothing and the file lives' ((Get-Item "$docs\keep.bin").Length -eq 5000)
+  $rest; $lines | ? { $_ -like 'note*' }
+} finally { $held.Close(); if(!$own.HasExited){ $own.Kill(); $own.WaitForExit() }
+  # Links first, so that nothing is ever removed through one.
+  $q=New-Object Collections.Stack; $q.Push($X); while($q.Count){ foreach($e in (New-Object IO.DirectoryInfo $q.Pop()).GetDirectories()){ if($e.Attributes -band 1024){[IO.Directory]::Delete($e.FullName)}else{$q.Push($e.FullName)} } }
+  if($X -like '*\bt-fake-*'){ [IO.Directory]::Delete($X,$true) } }
+if($bad){"$bad BAD";exit 1}else{'all ok'}

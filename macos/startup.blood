@@ -7,6 +7,8 @@ namespace bloodtrail.startup
 
 pub struct Item {
     pub name: str, pub from: str, pub on: Option<bool>
+    /// How it starts, if not at sign in: "scheduled" or "watching".
+    pub when: str = ""
     pub how: How = .Fixed
     /// The agent's file.
     pub place: str = ""
@@ -33,6 +35,14 @@ pub fn short(label: str) -> str {
     out
 }
 
+/// What sets an agent off, from the flags of `bt_agent`. `.None` if it waits to be asked.
+pub fn when(flags: u32) -> Option<str> {
+    if flags & 1 != 0 { return .Some("") }
+    if flags & 4 != 0 { return .Some("scheduled") }
+    if flags & 8 != 0 { return .Some("watching") }
+    .None
+}
+
 fn folder(mut out: Vec<Item>, dir: str, from: str, said: Option<str>) needs { bloodtrail.sys.Sys } {
     if !bloodtrail.sys.exists(dir) { return }
     let .Some(es) = bloodtrail.sys.list(dir) else { return }
@@ -41,9 +51,9 @@ fn folder(mut out: Vec<Item>, dir: str, from: str, said: Option<str>) needs { bl
         let place = "$dir/${e.name}"
         let .Some(a) = bloodtrail.sys.agent(place) else { continue }
         // The others wait until something needs them.
-        if !a.1 { continue }
-        let on: Option<bool> = if said is .Some(s) { .Some(!(is_off(s, a.0) ?? a.2)) } else { .None }
-        out.push(Item { name: short(a.0), from: from.clone(), on, how: .Switch, place: move place, value: a.0.clone() })
+        let .Some(at) = when(a.1) else { continue }
+        let on: Option<bool> = if said is .Some(s) { .Some(!(is_off(s, a.0) ?? (a.1 & 2 != 0))) } else { .None }
+        out.push(Item { name: short(a.0), from: from.clone(), on, when: move at, how: .Switch, place: move place, value: a.0.clone() })
     }
 }
 

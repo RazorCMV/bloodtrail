@@ -1,0 +1,22 @@
+#!/bin/bash
+# Repeats the reports from GitHub in a made-up home folder, never your own.  Usage: bash macos/tools/issues.sh
+cd "$(dirname "$0")/../.."; B=$PWD/out/macos/dist/bt; [ -x "$B" ] || { echo "Build first: bash macos/build.sh release"; exit 1; }
+H=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "${H:?}"' EXIT; C="$H/Library/Caches"; S="$H/Library/Application Support"; A="$H/Library/LaunchAgents"; bad=0
+f() { mkdir -p "$1"; dd if=/dev/zero of="$1/file" bs=1024 count=64 2>/dev/null; }
+mkdir -p "$C/Homebrew" "$A"; dd if=/dev/zero of="$C/Homebrew/a" bs=1048576 count=20 2>/dev/null; for i in 1 2 3 4; do ln "$C/Homebrew/a" "$C/Homebrew/l$i"; done
+f "$C/Google/Chrome/Guest Profile/Cache"; f "$C/zen/Profiles/x.default/cache2"; f "$S/discordptb/Cache"; f "$S/discordcanary/Cache"; f "$C/pnpm"; f "$C/CocoaPods"
+f "$H/elsewhere"; ln -s "$H/elsewhere" "$C/Yarn"
+agent() { printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>test.bt.%s</string><key>ProgramArguments</key><array><string>/usr/bin/true</string></array>%s</dict></plist>' "$1" "$2" > "$A/test.bt.$1.plist"; }
+agent login '<key>RunAtLoad</key><true/>'; agent every '<key>StartInterval</key><integer>60</integer>'; agent daily '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer></dict>'
+agent watch '<key>WatchPaths</key><array><string>/tmp/none</string></array>'; agent path '<key>KeepAlive</key><dict><key>PathState</key><dict><key>/tmp/none</key><true/></dict></dict>'; agent asked ''
+CFFIXED_USER_HOME="$H" "$B" --tsv > "$H/out"
+ok() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  BAD  $1: got '$2', wanted '$3'"; bad=1; fi; }
+# macOS calls the same place /var and /private/var.
+kb() { awk -F'\t' -v p="${1#/private}" '{sub(/^\/private/,"",$7)}$1=="junk"&&$7==p{print $4/1024}' "$H/out"; }
+when() { awk -F'\t' -v n="$1" '$1=="start"&&$2==n{print $4","$5}' "$H/out"; }
+ok "a file with five names counts once" "$(kb "$C/Homebrew")" "$(du -sk "$C/Homebrew" | cut -f1)"
+for p in "$C/Google/Chrome/Guest Profile/Cache" "$C/zen/Profiles/x.default/cache2" "$S/discordptb/Cache" "$S/discordcanary/Cache" "$C/pnpm" "$C/CocoaPods"; do ok "found ${p#"$H/Library/"}" "$(kb "$p")" 64; done
+ok "a folder that is a link is left out" "$(kb "$C/Yarn")" ""
+ok "agent at sign in" "$(when login)" "on,"; ok "agent every minute" "$(when every)" "on,scheduled"; ok "agent every day" "$(when daily)" "on,scheduled"
+ok "agent watching a folder" "$(when watch)" "on,watching"; ok "agent waiting for a path" "$(when path)" "on,watching"; ok "agent that waits to be asked" "$(when asked)" ""
+exit $bad

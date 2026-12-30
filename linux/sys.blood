@@ -1,0 +1,310 @@
+/// What the program asks of Linux, through `linux.c`. Nothing here connects to anything.
+/// Six calls change something, each only after a yes in the window: `ask_close`, `stop`, `switch_unit`, `write_text`,
+/// and `wipe` and `unfold`, the only two that delete.
+namespace bloodtrail.sys
+
+pub extern service Sys {
+    fn prepare() = "bt_prepare"
+    fn now() -> u64 = "bt_now"
+    fn own_pid() -> u32 = "bt_own_pid"
+    fn memory(mut total: u64, mut used: u64) -> i32 = "bt_memory"
+    fn cpu(mut idle: u64, mut kernel: u64, mut user: u64) -> i32 = "bt_cpu"
+    fn disk(mut avail: u64, mut total: u64) -> i32 = "bt_disk"
+    fn procs(mut out: [u64]) -> i64 = "bt_procs"
+    fn path(pid: u32, mut out: [u8]) -> u64 = "bt_path"
+    fn started(pid: u32) -> u64 = "bt_started"
+    fn env(name: [u8], mut out: [u8]) -> u64 = "bt_env"
+    fn exists(p: [u8]) -> i32 = "bt_exists"
+    fn dir_open(p: [u8]) -> u64 = "bt_dir_open"
+    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32, mut twin: u64, mut id: u64, mut age: u64) -> u64 = "bt_dir_next"
+    fn real(p: [u8], mut out: [u8]) -> u64 = "bt_real"
+    fn wipe(root: [u8], p: [u8], id: u64, age: u64, really: i32, mut room: u64) -> i32 = "bt_wipe"
+    fn unfold(root: [u8], p: [u8]) -> i32 = "bt_unfold"
+    fn held(root: [u8], mut out: [u8]) -> i64 = "bt_held"
+    fn dir_close(d: u64) = "bt_dir_close"
+    fn read(p: [u8], mut out: [u8]) -> i64 = "bt_read"
+    fn write(dir: [u8], name: [u8], text: [u8]) -> i32 = "bt_write"
+    fn unit(name: [u8], on: i32) -> i32 = "bt_unit"
+    fn sound(what: i32, mut out: [u8]) -> i64 = "bt_sound"
+    fn cams(mut out: [u64]) -> i64 = "bt_cams"
+    fn windows(mut out: [u64]) -> i64 = "bt_windows"
+    fn ask(w: u64) -> i32 = "bt_ask"
+    fn seen() -> i32 = "bt_seen"
+    fn kill(pid: u32, born: u64) -> i32 = "bt_kill"
+    fn tcp(mut out: [u8]) -> i64 = "bt_tcp"
+}
+
+/// Words and measures that differ between systems.
+pub const SYSTEM: str = "Linux"
+pub const OTHER: str = "Linux and other"
+pub const TCP_NOTE: str = "tcp only"
+pub const QUIET_1: str = "It shows no window that can be asked to close."
+pub const QUIET_2: str = "Under Wayland that is normal: use its own X button."
+pub const ASK_1: str = "This works like the X button of its window."
+pub const STAYS: str = "or it keeps working in the background."
+pub const FIXED_BY: str = "Your desktop's own settings can do it."
+pub const HERE: str = "this pc"
+pub const LOGO_X: f32 = 32.0
+/// DejaVu Sans Mono is wider than Consolas. This brings its letters to the same width.
+pub const MONO_FIT: f32 = 0.9135
+pub const MONO_UP: f32 = 0.848
+/// Anton is taller than Impact. This brings its capitals to the same height.
+pub const HEAD_FIT: f32 = 0.92
+pub const HEAD_UP: f32 = 1.082
+
+/// Both fonts lie beside the program. Without them the desktop's nearest ones are used.
+fn font(file: str, name: str) -> str needs { Sys } {
+    let .Some(me) = full_path(Sys.own_pid()) else { return name.clone() }
+    let at = "${me[0..me.len() - bloodtrail.model.file_name(me).len()]}fonts/$file"
+    if exists(at) { at } else { name.clone() }
+}
+pub fn head_font() -> str needs { Sys } { font("Anton-Regular.ttf", "Impact") }
+pub fn mono_font() -> str needs { Sys } { font("DejaVuSansMono.ttf", "DejaVu Sans Mono") }
+
+fn text(b: Vec<u8>, n: u64) -> str { std.text.from_utf8_slice(b.view_of()[0..std.num.min(n, b.len())]) catch { Malformed => "" } }
+
+/// Before the window opens.
+pub fn prepare() needs { Sys } { Sys.prepare() }
+
+pub fn now() -> u64 needs { Sys } { Sys.now() }
+
+pub fn system_root() -> str { "/usr/lib/systemd/" }
+
+/// (total, used) bytes.
+pub fn memory_use() -> Option<(u64, u64)> needs { Sys } {
+    let t: u64 = 0
+    let u: u64 = 0
+    if Sys.memory(mut t, mut u) == 0 { return .None }
+    .Some((t, u))
+}
+
+/// (idle, system including idle, user) in 100 ns units.
+pub fn cpu_times() -> Option<(u64, u64, u64)> needs { Sys } {
+    let i: u64 = 0
+    let k: u64 = 0
+    let u: u64 = 0
+    if Sys.cpu(mut i, mut k, mut u) == 0 { return .None }
+    .Some((i, k, u))
+}
+
+/// (free, total) bytes of the disk the system is on.
+pub fn system_disk() -> Option<(u64, u64)> needs { Sys } {
+    let a: u64 = 0
+    let t: u64 = 0
+    if Sys.disk(mut a, mut t) == 0 { return .None }
+    .Some((a, t))
+}
+
+/// Every process. Those of other users carry no path, and the kernel's own threads no memory.
+pub fn snapshot() -> Option<Vec<bloodtrail.model.Proc>> needs { Sys } {
+    let room: u64 = 2048
+    for _try in 0..5u64 {
+        let raw = Vec.filled<u64>(room * 9, 0)
+        let n = Sys.procs(mut raw)
+        if n < 0 { return .None }
+        if n.to_u64() > room { room = n.to_u64() + 256; continue }
+        let out: Vec<bloodtrail.model.Proc> = []
+        for i in 0..n.to_u64() {
+            let at = i * 9
+            let p = bloodtrail.model.Proc { pid: raw[at].to_u32(), ppid: raw[at + 1].to_u32(), session: raw[at + 2].to_u32(), created: raw[at + 3], cpu: raw[at + 4], private_ws: raw[at + 5], readable: raw[at + 6] == 1, name: short_name(raw[at + 7], raw[at + 8]) }
+            if p.readable {
+                p.path = full_path(p.pid)
+                if p.path is .Some(f) { p.name = bloodtrail.model.file_name(f) }
+            }
+            out.push(move p)
+        }
+        return .Some(move out)
+    }
+    .None
+}
+
+fn short_name(a: u64, b: u64) -> str {
+    let out: Vec<u8> = []
+    for w in [a, b] { for i in 0..8u64 { let c = ((w >> (i * 8)) & 255).to_u8(); if c == 0 { return text(out, out.len()) }; out.push(c) } }
+    text(out, out.len())
+}
+
+fn full_path(pid: u32) -> Option<str> needs { Sys } {
+    let buf = Vec.filled<u8>(4096, 0)
+    let n = Sys.path(pid, mut buf)
+    if n == 0 { return .None }
+    .Some(text(buf, n))
+}
+
+/// `snapshot` has already filled in every path Linux shows.
+pub fn process_path(_pid: u32) -> Option<str> { .None }
+
+pub fn description(_path: str) -> Option<str> { .None }
+
+/// Every open connection to other machines, and whether all of them could be read.
+/// Those of other users' programs carry pid 0: Linux does not say whose they are.
+pub fn connections(_ps: Option<Vec<bloodtrail.model.Proc>>) -> (Vec<bloodtrail.model.Conn>, bool) needs { Sys } {
+    let out: Vec<bloodtrail.model.Conn> = []
+    let room: u64 = 1024
+    for _try in 0..5u64 {
+        let buf = Vec.filled<u8>(room * 24, 0)
+        let n = Sys.tcp(mut buf)
+        if n < 0 { return (move out, false) }
+        if n.to_u64() > room { room = n.to_u64() + 256; continue }
+        bloodtrail.model.parse_linux_tcp(mut out, buf.view_of(), n.to_u64())
+        return (move out, true)
+    }
+    (move out, false)
+}
+
+/// When the process with this pid started. `.None` if it is gone.
+pub fn started(pid: u32) -> Option<u64> needs { Sys } {
+    let t = Sys.started(pid)
+    if t == 0 { .None } else { .Some(t) }
+}
+
+/// (window, pid) of every window that can be asked to close.
+pub fn closers() -> Vec<(u64, u32)> needs { Sys } {
+    let raw = Vec.filled<u64>(2048, 0)
+    let n = Sys.windows(mut raw)
+    let out: Vec<(u64, u32)> = []
+    if n > 0 { for i in 0..n.to_u64() { out.push((raw[i * 2], raw[i * 2 + 1].to_u32())) } }
+    out
+}
+
+/// The same message the X button leads to.
+pub fn ask_close(w: u64) -> bool needs { Sys } { Sys.ask(w) != 0 }
+
+/// Ends one process if it is still the one that started at `born`. `.None` if that one is already gone,
+/// `.Some(false)` if Linux refused.
+pub fn stop(pid: u32, born: u64) -> Option<bool> needs { Sys } {
+    match Sys.kill(pid, born) { 1 => .Some(true), 0 => .Some(false), _ => .None }
+}
+
+/// False while the window is minimised, as far as Linux says.
+pub fn seen() -> bool needs { Sys } { Sys.seen() != 0 }
+
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub age: u64 = 0 }
+
+/// One folder listing, names and sizes only. `twin` is the same for every name of one file, and 0 if it has only one. `.None` if Linux refused.
+pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
+    let d = Sys.dir_open(dir)
+    if d == 0 { return .None }
+    let out: Vec<Entry> = []
+    let buf = Vec.filled<u8>(1024, 0)
+    loop {
+        let size: u64 = 0
+        let kind: u32 = 0
+        let twin: u64 = 0
+        let id: u64 = 0
+        let age: u64 = 0
+        let n = Sys.dir_next(d, mut buf, mut size, mut kind, mut twin, mut id, mut age)
+        if n == 0 { break }
+        let name = text(buf, n)
+        // A name that is not text cannot be opened by name, so it is not followed.
+        let link = kind == 2 || name.is_empty()
+        out.push(Entry { name: move name, dir: kind == 1, link, size, twin, id, age })
+    }
+    Sys.dir_close(d)
+    .Some(move out)
+}
+
+pub const SLASH: str = "/"
+pub const BIN: str = "the Trash"
+
+/// `name` is in small letters: `google chrome helper` belongs to `google chrome`, `archive` not to `arc`.
+pub fn is_program(name: str, owner: str) -> bool {
+    if !name.starts_with(owner) { return false }
+    if name.len() == owner.len() { return true }
+    let c = name.byte(owner.len())
+    !(c >= 'a' && c <= 'z')
+}
+pub fn starts(path: str, with: str) -> bool { path.starts_with(with) }
+
+/// What programs hold open under a folder. `.None` if that cannot be told.
+pub fn held(root: str) -> Option<Vec<str>> needs { Sys } {
+    let b = Vec.filled<u8>(1048576, 0)
+    let n = Sys.held(root, mut b)
+    if n < 0 { return .None }
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..n.to_u64() {
+        if b[i] != 0 { continue }
+        out.push(std.text.from_utf8_slice(b.view_of()[from..i]) catch { Malformed => { return .None } })
+        from = i + 1
+    }
+    .Some(move out)
+}
+
+/// The true address of a folder that is not itself a link.
+pub fn real(path: str) -> Option<str> needs { Sys } {
+    let b = Vec.filled<u8>(4096, 0)
+    let n = Sys.real(path, mut b)
+    if n == 0 { return .None }
+    .Some(text(b, n))
+}
+
+/// Deletes one file of the list, for good, if it is still the same file and at least `age` seconds old.
+/// Without `really` it only makes sure that it could. How much room that made, `.None` if it stays.
+pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
+    let room: u64 = 0
+    if Sys.wipe(root, path, id, age, if really { 1 } else { 0 }, mut room) == 0 { return .None }
+    .Some(room)
+}
+
+/// Removes one folder if it is empty.
+pub fn unfold(root: str, path: str) -> bool needs { Sys } { Sys.unfold(root, path) != 0 }
+
+pub fn exists(path: str) -> bool needs { Sys } { Sys.exists(path) != 0 }
+
+/// A folder itself, not a link to one.
+pub fn real_folder(path: str) -> bool needs { Sys } { Sys.exists(path) == 2 }
+
+/// A setting of your session, empty if it is not set.
+pub fn env(name: str) -> str needs { Sys } {
+    let b = Vec.filled<u8>(4096, 0)
+    let n = Sys.env(name, mut b)
+    text(b, n)
+}
+
+pub fn home() -> str needs { Sys } { env("HOME") }
+
+/// One of your own folders: where the session says it is, or at its usual place in your home.
+pub fn own_folder(name: str, usual: str) -> str needs { Sys } {
+    let set = env(name)
+    if set.starts_with("/") { return set }
+    let h = home()
+    if h.is_empty() { "" } else { "$h/$usual" }
+}
+
+/// A small startup file.
+pub fn read_text(path: str) -> Option<str> needs { Sys } {
+    let b = Vec.filled<u8>(65536, 0)
+    let n = Sys.read(path, mut b)
+    if n < 0 { return .None }
+    // Not text at all: better left alone than rewritten.
+    .Some(std.text.from_utf8_slice(b.view_of()[0..n.to_u64()]) catch { Malformed => { return .None } })
+}
+
+pub fn write_text(dir: str, name: str, body: str) -> bool needs { Sys } { Sys.write(dir, name, body) != 0 }
+
+pub fn switch_unit(name: str, on: bool) -> bool needs { Sys } { Sys.unit(name, if on { 1 } else { 0 }) != 0 }
+
+fn sound(what: i32) -> Option<str> needs { Sys } {
+    let b = Vec.filled<u8>(131072, 0)
+    let n = Sys.sound(what, mut b)
+    if n < 0 { return .None }
+    .Some(text(b, n.to_u64()))
+}
+
+/// Processes recording from a microphone now. `.None` if the sound server does not say.
+pub fn mic_pids() -> Option<Vec<u32>> needs { Sys } {
+    let .Some(said) = sound(0) else { return .None }
+    if !said.contains("Source Output #") { return .Some([]) }
+    let .Some(sources) = sound(1) else { return .None }
+    .Some(bloodtrail.model.recorders(said, sources))
+}
+
+/// Your processes that hold a camera open. Call after `connections`, which looks at the same files.
+pub fn cam_pids() -> Vec<u32> needs { Sys } {
+    let raw = Vec.filled<u64>(64, 0)
+    let n = Sys.cams(mut raw)
+    let out: Vec<u32> = []
+    for i in 0..n.to_u64() { out.push(raw[i].to_u32()) }
+    out
+}

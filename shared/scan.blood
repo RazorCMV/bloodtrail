@@ -61,7 +61,7 @@ pub fn sample(mut s: State) -> Snapshot needs { bloodtrail.sys.Sys } {
         snap.mem_total = .Some(m.0)
         snap.mem_used = .Some(m.1)
     }
-    let net = bloodtrail.sys.connections()
+    let net = bloodtrail.sys.connections(raw)
     let complete = net.1
     let conns = move net.0
     if complete { snap.servers = .Some(bloodtrail.model.distinct(conns)) }

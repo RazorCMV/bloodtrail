@@ -1,4 +1,4 @@
-/// Sizes of folders that programs can rebuild. Reads names and sizes only, and never deletes.
+/// Folders that programs can rebuild, their sizes, and the rules for cleaning them. Nothing here deletes.
 namespace bloodtrail.junk
 
 pub struct Item {
@@ -9,6 +9,8 @@ pub struct Item {
     pub files: u64 = 0
     /// Folders Windows refused to list. Above zero, `bytes` is a lower bound.
     pub denied: u64 = 0
+    /// Files already counted, by the number the disk gives them.
+    pub twins: Set<u64> = Set.new()
 }
 
 pub const KINDS: [str; 5] = ["Temp files", "Browser cache", "Discord cache", "GPU shader cache", "Recycle bin"]
@@ -23,12 +25,9 @@ const CHROMIUM: [(str, str); 7] = [
     ("Opera GX", "%LOCALAPPDATA%\\Opera Software\\Opera GX Stable"),
 ]
 
-const FIXED: [(str, str, str); 13] = [
+const FIXED: [(str, str, str); 10] = [
     ("Temp files", "Your temp folder", "%TEMP%"),
     ("Temp files", "Windows temp folder", "%SystemRoot%\\Temp"),
-    ("Discord cache", "Discord", "%APPDATA%\\discord\\Cache"),
-    ("Discord cache", "Discord code", "%APPDATA%\\discord\\Code Cache"),
-    ("Discord cache", "Discord GPU", "%APPDATA%\\discord\\GPUCache"),
     ("GPU shader cache", "NVIDIA DirectX", "%LOCALAPPDATA%\\NVIDIA\\DXCache"),
     ("GPU shader cache", "NVIDIA OpenGL", "%LOCALAPPDATA%\\NVIDIA\\GLCache"),
     ("GPU shader cache", "NVIDIA per driver", "%USERPROFILE%\\AppData\\LocalLow\\NVIDIA\\PerDriverVersion\\DXCache"),
@@ -39,23 +38,35 @@ const FIXED: [(str, str, str); 13] = [
     ("GPU shader cache", "Windows DirectX", "%LOCALAPPDATA%\\D3DSCache"),
 ]
 
+const DISCORD: [(str, str); 3] = [("Discord", "discord"), ("Discord PTB", "discordptb"), ("Discord Canary", "discordcanary")]
+
+/// Firefox and what is built from it.
+const FOXES: [(str, str); 2] = [("Firefox", "Mozilla\\Firefox"), ("Zen", "zen")]
+
 fn exists(path: str) -> bool needs { bloodtrail.sys.Sys } { bloodtrail.sys.find(path).is_some() }
 
+/// A folder that is really a link to another place is left out.
 fn found(mut out: Vec<Item>, kind: str, label: str, path: str) needs { bloodtrail.sys.Sys } {
-    if exists(path) { out.push(Item { kind: kind.clone(), label: label.clone(), path: path.clone(), bytes: .None }) }
+    if (bloodtrail.sys.find(path) ?? 1024) & 1040 == 16 { out.push(Item { kind: kind.clone(), label: label.clone(), path: path.clone(), bytes: .None }) }
 }
 
 /// The folders present on this PC. Sizes are not measured yet.
 pub fn places() -> Vec<Item> needs { bloodtrail.sys.Sys } {
     let out: Vec<Item> = []
     for f in FIXED { if bloodtrail.sys.expand(f.2) is .Some(p) { found(mut out, f.0, f.1, p) } }
+    for d in DISCORD {
+        let .Some(root) = bloodtrail.sys.expand("%APPDATA%\\${d.1}") else { continue }
+        found(mut out, "Discord cache", d.0, "$root\\Cache")
+        found(mut out, "Discord cache", "${d.0} code", "$root\\Code Cache")
+        found(mut out, "Discord cache", "${d.0} GPU", "$root\\GPUCache")
+    }
     for b in CHROMIUM {
         let .Some(root) = bloodtrail.sys.expand(b.1) else { continue }
         if !exists(root) { continue }
         found(mut out, "GPU shader cache", "${b.0} shaders", "$root\\ShaderCache")
         found(mut out, "GPU shader cache", "${b.0} Skia shaders", "$root\\GrShaderCache")
         let profiles: Vec<str> = [root.clone()]
-        if bloodtrail.sys.list(root) is .Some(es) { for e in es { if e.dir && !e.link && (e.name == "Default" || e.name.starts_with("Profile ")) { profiles.push("$root\\${e.name}") } } }
+        if bloodtrail.sys.list(root) is .Some(es) { for e in es { if e.dir && !e.link && (e.name == "Default" || e.name == "Guest Profile" || e.name.starts_with("Profile ")) { profiles.push("$root\\${e.name}") } } }
         for p in profiles {
             let who = if p == root { b.0.clone() } else { "${b.0} ${bloodtrail.model.stem(p)}" }
             found(mut out, "Browser cache", who, "$p\\Cache")
@@ -63,16 +74,18 @@ pub fn places() -> Vec<Item> needs { bloodtrail.sys.Sys } {
             found(mut out, "Browser cache", "$who GPU", "$p\\GPUCache")
         }
     }
-    if bloodtrail.sys.expand("%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles") is .Some(root) {
+    for f in FOXES {
+        let .Some(root) = bloodtrail.sys.expand("%LOCALAPPDATA%\\${f.1}\\Profiles") else { continue }
         if exists(root) { if bloodtrail.sys.list(root) is .Some(es) {
-            for e in es { if e.dir && !e.link { found(mut out, "Browser cache", "Firefox ${e.name}", "$root\\${e.name}\\cache2") } }
+            for e in es { if e.dir && !e.link { found(mut out, "Browser cache", "${f.0} ${e.name}", "$root\\${e.name}\\cache2") } }
         } }
     }
     out
 }
 
 /// Adds up file sizes under `it.path`, listing at most `budget` folders per call. True when finished.
-/// `todo` holds the folders still to visit and must start empty. Links are not followed, so nothing counts twice.
+/// `todo` holds the folders still to visit and must start empty. Links are not followed.
+/// A file with several names on the disk counts once.
 pub fn step(mut it: Item, mut todo: Vec<str>, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
     if it.path.is_empty() { return true }
     if todo.is_empty() { todo.push(it.path.clone()) }
@@ -87,7 +100,7 @@ pub fn step(mut it: Item, mut todo: Vec<str>, budget: u64) -> bool needs { blood
         let sum = it.bytes.unwrap_or(0)
         for e in es {
             if e.dir { if !e.link { todo.push("$dir\\${e.name}") } } else {
-                sum += e.size
+                if e.twin == 0 || it.twins.insert(e.twin) { sum += e.size }
                 it.files += 1
             }
         }
@@ -108,4 +121,69 @@ pub fn recycle() -> Item needs { bloodtrail.sys.Sys } {
         it.files = r.1
     }
     it
+}
+
+/// How a folder may be cleaned. What is not named here is never touched.
+pub fn way(it: Item) -> bloodtrail.clean.Way {
+    match it.kind {
+        "Temp files" => if it.label == "Your temp folder" { .Old } else { .Never }
+        "Browser cache" | "Discord cache" => if owners(it).is_empty() { .Never } else { .Whole }
+        "GPU shader cache" => .Whole
+        _ => .Never
+    }
+}
+
+/// First words of a label, and the program that fills the folder.
+const PROGRAMS: [(str, str); 11] = [
+    ("Chrome", "chrome.exe"), ("Edge", "msedge.exe"), ("Brave", "brave.exe"), ("Vivaldi", "vivaldi.exe"), ("Yandex", "browser.exe"),
+    ("Opera", "opera.exe"), ("Firefox", "firefox.exe"), ("Zen", "zen.exe"),
+    ("Discord", "discord.exe"), ("Discord PTB", "discordptb.exe"), ("Discord Canary", "discordcanary.exe"),
+]
+
+/// Programs that must be closed first.
+pub fn owners(it: Item) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in PROGRAMS { if it.label.starts_with(p.0) { out.push(p.1.clone()) } }
+    out
+}
+
+/// Whether a running game may be using it.
+pub fn games(it: Item) -> bool { it.kind == "GPU shader cache" && owners(it).is_empty() }
+
+/// `path` is in small letters.
+pub fn is_game(path: str) -> bool {
+    for s in ["\\steamapps\\common\\", "\\epic games\\", "\\riot games\\", "\\xboxgames\\", "\\gog galaxy\\games\\", "\\gog games\\", "\\ea games\\", "\\ubisoft game launcher\\games\\"] {
+        if path.contains(s) && !path.contains("\\launcher\\") { return true }
+    }
+    false
+}
+
+/// Folder names a cache can have. The last part of the true address must be one of them.
+const CACHES: [str; 10] = ["cache", "code cache", "gpucache", "shadercache", "grshadercache", "cache2", "dxcache", "glcache", "dxccache", "d3dscache"]
+
+/// The last check before a folder is cleaned: does its true address look the way such a folder must?
+/// A temp folder that someone pointed at their documents does not.
+pub fn fits(it: Item, real: str) -> bool {
+    let low = std.text.lower(real)
+    let parts = low.split("\\")
+    if parts.len() < 5 { return false }
+    let last = parts[parts.len() - 1].clone()
+    if way(it) == .Old { return low.ends_with("\\appdata\\local\\temp") }
+    if way(it) != .Whole { return false }
+    for c in CACHES { if last == c { return true } }
+    false
+}
+
+/// Things in the temp folder that are never touched.
+pub fn spared(_name: str) -> bool { false }
+
+/// What cleaning a kind means, and why a kind is not cleaned.
+pub fn about(kind: str) -> str {
+    match kind {
+        "Temp files" => "Only things nobody touched for a week."
+        "GPU shader cache" => "Games may stutter once while they build it again."
+        "Recycle bin" => "Your own files. Empty it in Windows itself."
+        "Discord cache" => "Pictures load again when you open a chat."
+        _ => "Sites load a little slower the first time."
+    }
 }

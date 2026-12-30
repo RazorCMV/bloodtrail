@@ -1,7 +1,8 @@
-// The only file that talks to macOS. Nothing here deletes files or connects to anything.
-// Three calls change something, each only after a yes in the window: bt_quit, bt_kill and bt_switch.
+// The only file that talks to macOS. Nothing here connects to anything.
+// Five calls change something, each only after a yes in the window: bt_quit, bt_kill, bt_switch, and bt_wipe and bt_unfold in wipe.h, the only two that delete.
 #import <AppKit/AppKit.h>
 #import <CoreAudio/CoreAudio.h>
+#import <QuartzCore/CAMetalLayer.h>
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -140,6 +141,21 @@ int64_t bt_tcp(uint32_t pid, uint8_t *out, size_t cap) {
     free(f); return count;
 }
 
+// The toolkit keeps three pictures of the whole window for fast animation, 16 MB each on a Retina screen. Two are enough here.
+static void bt_lean(NSView *v) {
+    if ([v.layer isKindOfClass:CAMetalLayer.class] && ((CAMetalLayer *)v.layer).maximumDrawableCount > 2) ((CAMetalLayer *)v.layer).maximumDrawableCount = 2;
+    for (NSView *in in v.subviews) bt_lean(in);
+}
+
+// 0 while no window of this program can be seen: hidden, minimised or fully covered.
+int32_t bt_seen(void) {
+    @autoreleasepool {
+        if (NSApp == nil) return 1;
+        for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.occlusionState & NSWindowOcclusionStateVisible)) { bt_lean(w.contentView); return 1; }
+        return 0;
+    }
+}
+
 // Programs with a window or a menu bar icon. These can be asked to quit.
 int64_t bt_apps(uint64_t *out, size_t cap) {
     @autoreleasepool {
@@ -169,14 +185,19 @@ int32_t bt_kill(uint32_t pid, uint64_t born) {
 uint64_t bt_home(uint8_t *out, size_t cap) { @autoreleasepool { return put(NSHomeDirectory(), out, cap); } }
 uint64_t bt_temp(uint8_t *out, size_t cap) { @autoreleasepool { return put([NSTemporaryDirectory() stringByStandardizingPath], out, cap); } }
 
-int32_t bt_exists(const uint8_t *p, size_t n) { char c[PATH_MAX]; struct stat s; return cpath(p, n, c) && lstat(c, &s) == 0; }
+// 0 nothing there, 1 something, 2 a folder itself and not a link to one.
+int32_t bt_exists(const uint8_t *p, size_t n) { char c[PATH_MAX]; struct stat s; return cpath(p, n, c) && lstat(c, &s) == 0 ? (S_ISDIR(s.st_mode) ? 2 : 1) : 0; }
+
+#include "wipe.h"
 
 // Folder listing: names and sizes only. No file is ever opened.
 uint64_t bt_dir_open(const uint8_t *p, size_t n) { char c[PATH_MAX]; return cpath(p, n, c) ? (uint64_t)(uintptr_t)opendir(c) : 0; }
 void bt_dir_close(uint64_t d) { if (d) closedir((DIR *)(uintptr_t)d); }
 
 // Length of the next name, 0 at the end. `kind`: 0 file, 1 folder, 2 link. `size` is the space it takes on the disk.
-uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind) {
+// `twin` is the same number for every name of one file, and 0 if it has only one name.
+// `id` is the file's number on its disk. `age` is 0 for anything that is not yours or not a plain file or folder.
+uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin, uint64_t *id, uint64_t *age) {
     struct dirent *e;
     while ((e = readdir((DIR *)(uintptr_t)d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -184,20 +205,25 @@ uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint3
         if (n > cap || fstatat(dirfd((DIR *)(uintptr_t)d), e->d_name, &s, AT_SYMLINK_NOFOLLOW) != 0) continue;
         memcpy(out, e->d_name, n);
         *size = (uint64_t)s.st_blocks * 512; *kind = S_ISDIR(s.st_mode) ? 1 : S_ISLNK(s.st_mode) ? 2 : 0;
+        *twin = *kind == 0 && s.st_nlink > 1 ? (uint64_t)s.st_ino ^ ((uint64_t)(uint32_t)s.st_dev << 40) : 0;
+        *id = (uint64_t)s.st_ino; *age = s.st_uid == getuid() && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? bt_age(&s) : 0;
         return n;
     }
     return 0;
 }
 
-// The label of one launch agent. `flags`: 1 it starts by itself, 2 its file says switched off.
+// The label of one launch agent. `flags`: 1 it starts at sign in, 2 its file says switched off,
+// 4 it runs on a schedule, 8 it runs when a file or another program changes.
 uint64_t bt_agent(const uint8_t *p, size_t n, uint8_t *out, size_t cap, uint32_t *flags) {
     @autoreleasepool {
         char c[PATH_MAX]; *flags = 0; if (!cpath(p, n, c)) return 0;
         NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:[NSURL fileURLWithPath:@(c)] error:NULL];
-        id label = d[@"Label"], run = d[@"RunAtLoad"], keep = d[@"KeepAlive"], off = d[@"Disabled"];
+        id label = d[@"Label"], run = d[@"RunAtLoad"], keep = d[@"KeepAlive"], off = d[@"Disabled"], every = d[@"StartInterval"], at = d[@"StartCalendarInterval"];
         if (![label isKindOfClass:NSString.class]) return 0;
-        BOOL starts = ([run isKindOfClass:NSNumber.class] && [run boolValue]) || [keep isKindOfClass:NSDictionary.class] || ([keep isKindOfClass:NSNumber.class] && [keep boolValue]);
-        *flags = (starts ? 1u : 0u) | ([off isKindOfClass:NSNumber.class] && [off boolValue] ? 2u : 0u);
+        // Kept alive only while a file or another program is there: that is waiting for a change, not a start at sign in.
+        BOOL rules = [keep isKindOfClass:NSDictionary.class], waits = rules && (keep[@"PathState"] || keep[@"OtherJobEnabled"]) && !keep[@"SuccessfulExit"] && !keep[@"Crashed"];
+        BOOL starts = ([run isKindOfClass:NSNumber.class] && [run boolValue]) || (rules && !waits) || ([keep isKindOfClass:NSNumber.class] && [keep boolValue]);
+        *flags = (starts ? 1u : 0u) | (every || at ? 4u : 0u) | (waits || d[@"WatchPaths"] || d[@"QueueDirectories"] ? 8u : 0u) | ([off isKindOfClass:NSNumber.class] && [off boolValue] ? 2u : 0u);
         return put(label, out, cap);
     }
 }
@@ -254,4 +280,24 @@ int64_t bt_mic(uint64_t *out, size_t cap) {
         free(o); return (int64_t)n;
     }
     return -1;
+}
+
+// Files and folders under `root` that any program of yours has open, each ended by a zero. -1 if that cannot be told.
+int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
+    int n = proc_listpids(PROC_UID_ONLY, getuid(), NULL, 0); if (n <= 0) return -1;
+    n += 256 * (int)sizeof(pid_t); pid_t *p = malloc((size_t)n); if (!p) return -1;
+    n = proc_listpids(PROC_UID_ONLY, getuid(), p, n); size_t at = 0; int ok = n > 0;
+    for (int i = 0; ok && i < n / (int)sizeof *p; i++) {
+        if (p[i] <= 0) continue;
+        struct proc_vnodepathinfo v; if (proc_pidinfo(p[i], PROC_PIDVNODEPATHINFO, 0, &v, sizeof v) == (int)sizeof v) ok = bt_note(v.pvi_cdir.vip_path, root, rn, out, cap, &at);
+        int m = proc_pidinfo(p[i], PROC_PIDLISTFDS, 0, NULL, 0); if (m <= 0) continue;
+        m += 32 * (int)sizeof(struct proc_fdinfo); struct proc_fdinfo *f = malloc((size_t)m); if (!f) { ok = 0; break; }
+        m = proc_pidinfo(p[i], PROC_PIDLISTFDS, 0, f, m);
+        for (int k = 0; ok && k < m / (int)sizeof *f; k++) {
+            struct vnode_fdinfowithpath w; if (f[k].proc_fdtype != PROX_FDTYPE_VNODE) continue;
+            if (proc_pidfdinfo(p[i], f[k].proc_fd, PROC_PIDFDVNODEPATHINFO, &w, sizeof w) == (int)sizeof w) ok = bt_note(w.pvip.vip_path, root, rn, out, cap, &at);
+        }
+        free(f);
+    }
+    free(p); return ok ? (int64_t)at : -1;
 }

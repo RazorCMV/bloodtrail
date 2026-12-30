@@ -1,0 +1,82 @@
+namespace bloodtrail.model
+
+fn p(pid: u32, ppid: u32, path: str) -> Proc { Proc { pid, ppid, created: pid.to_u64(), private_ws: 10, path: .Some(path.clone()), name: file_name(path), session: 1000 } }
+
+test "helpers join their app and the system stays apart" {
+    let ps: Vec<Proc> = [
+        p(1, 0, "/usr/lib/systemd/systemd"),
+        p(40, 1, "/usr/lib/systemd/systemd"),
+        p(41, 40, "/usr/bin/pipewire"),
+        p(50, 40, "/usr/bin/gnome-shell"),
+        p(60, 50, "/opt/google/chrome/chrome"),
+        p(61, 60, "/opt/google/chrome/chrome"),
+        p(70, 40, "/usr/libexec/gnome-terminal-server"),
+        p(71, 70, "/usr/bin/bash"),
+        p(72, 71, "/usr/bin/node"),
+        p(80, 50, "/home/a/.steam/steam"),
+        p(81, 80, "/home/a/.steam/steamapps/common/Game/game"),
+    ]
+    let a = group(ps, "/usr/lib/systemd/", Map.new())
+    assert a.len() == 4
+    assert a[0].name == "chrome" && a[0].procs == 2
+    assert a[1].name == "node" && a[2].name == "steam" && a[3].name == "game"
+}
+
+test "connections keep their owner and skip this pc" {
+    let b = Vec.filled<u8>(72, 0)
+    let one: [u8; 12] = [7, 1, 0, 0, 4, 0, 1, 187, 8, 8, 4, 4]
+    for i in 0..12u64 { b[i] = one[i] }
+    b[28] = 4; b[32] = 127; b[35] = 1
+    b[52] = 6; b[55] = 80; b[56] = 32; b[57] = 1; b[71] = 5
+    let out: Vec<Conn> = []
+    parse_linux_tcp(mut out, b.view_of(), 3)
+    assert out.len() == 2 && out[0].addr == "8.8.4.4" && out[0].port == 443 && out[0].pid == 263
+    assert out[1].addr == "2001::5" && out[1].port == 80 && out[1].pid == 0
+}
+
+fn one(n: u64, source: u64, corked: str, pid: str) -> str {
+    "Source Output #$n\n\tDriver: PipeWire\n\tSource: $source\n\tCorked: $corked\n\tProperties:\n\t\tapplication.name = \"x\"\n\t\tapplication.process.id = \"$pid\"\n\n"
+}
+
+test "only live recordings of a microphone count" {
+    let sources = "57\tspeakers.monitor\tPipeWire\ts16le\tIDLE\n58\talsa_input.mic\tPipeWire\ts16le\tRUNNING\n"
+    let said = "${one(1, 58, "no", "4001")}${one(2, 57, "no", "4002")}${one(3, 58, "yes", "4003")}${one(4, 58, "no", "x")}"
+    let r = recorders(said, sources)
+    assert r.len() == 1 && r[0] == 4001
+    assert recorders("", sources).len() == 0
+}
+
+const FILE: str = "[Desktop Entry]\nName=App\nHidden=false\nX-GNOME-Autostart-enabled=false\nExec=app --x=1\nNotShowIn=KDE;\n[Desktop Action New]\nHidden=true\nName=Other\n"
+
+test "autostart files are read from their main part" {
+    assert bloodtrail.startup.value(FILE, "Name") == .Some("App") && bloodtrail.startup.value(FILE, "Exec") == .Some("app --x=1")
+    assert !bloodtrail.startup.is_on(FILE) && bloodtrail.startup.is_on("[Desktop Entry]\nName=A\n")
+    assert bloodtrail.startup.meant_for(FILE, "ubuntu:GNOME") && !bloodtrail.startup.meant_for(FILE, "KDE")
+    assert !bloodtrail.startup.meant_for("[Desktop Entry]\nOnlyShowIn=XFCE;LXDE;\n", "GNOME") && bloodtrail.startup.meant_for("[Desktop Entry]\nOnlyShowIn=XFCE;LXDE;\n", "LXDE")
+}
+
+test "switching an autostart file changes nothing else in it" {
+    let on = bloodtrail.startup.switched(FILE, true)
+    assert on == "[Desktop Entry]\nHidden=false\nName=App\nExec=app --x=1\nNotShowIn=KDE;\n[Desktop Action New]\nHidden=true\nName=Other\n"
+    let off = bloodtrail.startup.switched(on, false)
+    assert bloodtrail.startup.is_on(on) && !bloodtrail.startup.is_on(off)
+    assert off == on.replace("Hidden=false", "Hidden=true")
+}
+
+fn junk(kind: str, label: str) -> bloodtrail.junk.Item { bloodtrail.junk.Item { kind: kind.clone(), label: label.clone(), path: "/x", bytes: .None } }
+
+test "only known caches may be cleaned, and only at a fitting address" {
+    let temp = junk("Temp files", "Temp folder")
+    assert bloodtrail.junk.way(temp) == .Old && bloodtrail.junk.way(junk("Trash", "Trash")) == .Never && bloodtrail.junk.way(junk("Developer cache", "npm")) == .Never
+    assert bloodtrail.junk.way(junk("Browser cache", "Someone new")) == .Never
+    assert bloodtrail.junk.fits(temp, "/tmp")
+    for p in ["/", "/home/a/Documents", "/Users/a/T", "/var/tmp", ""] { assert !bloodtrail.junk.fits(temp, p) }
+    let cache = junk("Browser cache", "Chrome Default")
+    assert bloodtrail.junk.fits(cache, "/h/Chrome/Default/Cache") && !bloodtrail.junk.fits(cache, "/h/Chrome/Default") && !bloodtrail.junk.fits(cache, "/h/MyCache")
+}
+
+test "a cache belongs to its program" {
+    assert bloodtrail.sys.is_program("chrome", "chrome") && !bloodtrail.sys.is_program("archive utility", "arc") && !bloodtrail.sys.is_program("zenity", "zen")
+    assert !bloodtrail.junk.owners(junk("Discord cache", "Discord PTB")).is_empty()
+    assert bloodtrail.junk.spared(".X11-unix") && !bloodtrail.junk.spared("old.tmp")
+}

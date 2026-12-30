@@ -1,0 +1,270 @@
+/// Cleaning, in two steps that never mix. `look` lists what could go and deletes nothing.
+/// `wipe` goes through exactly that list, after a yes in the window, and checks every file once more.
+/// Anything unexpected means the file stays.
+namespace bloodtrail.clean
+
+pub const DAYS: u64 = 7
+/// More than this many files are done in several goes.
+const MOST: u64 = 200000
+
+/// `Whole`: everything in the folder can go, but only while its program is closed.
+/// `Old`: only what has lain untouched for a week, and only as a whole.
+@derive(Copy, Eq) pub enum Way { Never, Whole, Old }
+@derive(Copy, Eq) pub enum Phase { Idle, Look, Ready, Work, Done }
+
+pub struct Spot {
+    pub label: str
+    /// The folder's true address, with no links in it.
+    pub root: str
+    pub way: Way
+    /// Programs that must be closed.
+    pub owners: Vec<str>
+    /// Also not while a game runs.
+    pub games: bool = false
+    pub stop: bool = false
+}
+
+/// `path` is under the folder of its spot. `id` is the number the disk gives the file.
+pub struct File { pub spot: u64, pub path: str, pub size: u64, pub id: u64 }
+
+pub struct Job {
+    pub phase: Phase = .Idle
+    pub kind: str = ""
+    pub spots: Vec<Spot> = []
+    pub files: Vec<File> = []
+    /// Folders to remove once they are empty: only those of old temp files.
+    pub dirs: Vec<(u64, str)> = []
+    pub bytes: u64 = 0
+    /// The files, biggest first, as indexes. Only the first few hundred.
+    pub shown: Vec<u64> = []
+    pub notes: Vec<str> = []
+    /// Things in the temp folder left alone: changed lately, in use, or not plain files.
+    pub kept: u64 = 0
+    pub next: u64 = 0
+    pub gone: u64 = 0
+    pub left: u64 = 0
+    pub freed: u64 = 0
+    at: u64 = 0
+    todo: Vec<str> = []
+    units: Vec<bloodtrail.sys.Entry> = []
+    unit: bool = false
+    bad: bool = false
+    unit_files: Vec<File> = []
+    unit_dirs: Vec<str> = []
+    ids: Set<u64> = Set.new()
+    held: Set<str> = Set.new()
+    tried: str = ""
+}
+
+/// Names that hold passwords, history or money. They have no place in a cache, so finding one
+/// means the folder is not what it seems, and nothing in it is touched.
+pub fn precious(name: str) -> bool {
+    match std.text.lower(name) {
+        "cookies" | "cookies-journal" | "login data" | "login data for account" | "web data" | "history" | "bookmarks" | "local state" | "preferences" | "secure preferences" => true
+        "cookies.sqlite" | "places.sqlite" | "formhistory.sqlite" | "key4.db" | "cert9.db" | "logins.json" | "wallet.dat" | "id_rsa" | "id_ed25519" => true
+        _ => false
+    }
+}
+
+fn under(root: str, path: str) -> str { if path.is_empty() { root.clone() } else { "$root${bloodtrail.sys.SLASH}$path" } }
+
+/// The first of `owners` that is running.
+pub fn running(owners: Vec<str>, procs: Vec<bloodtrail.model.Proc>) -> bool {
+    for p in procs { for o in owners { if bloodtrail.sys.is_program(std.text.lower(p.name), o) { return true } } }
+    false
+}
+
+pub fn game(procs: Vec<bloodtrail.model.Proc>) -> bool {
+    for p in procs { if p.path is .Some(f) { if bloodtrail.junk.is_game(std.text.lower(f)) { return true } } }
+    false
+}
+
+/// Why this spot must be left alone right now. Empty if nothing speaks against it.
+fn trouble(t: Spot, procs: Vec<bloodtrail.model.Proc>) -> str {
+    if running(t.owners, procs) { return "${t.label}: its program is open, close it first" }
+    if t.games && game(procs) { return "${t.label}: a game is running" }
+    ""
+}
+
+/// Whether anything of this kind is ever cleaned.
+pub fn can(items: Vec<bloodtrail.junk.Item>, kind: str) -> bool {
+    for it in items { if it.kind == kind && !it.path.is_empty() && bloodtrail.junk.way(it) != .Never { return true } }
+    false
+}
+
+pub fn start(items: Vec<bloodtrail.junk.Item>, kind: str) -> Job needs { bloodtrail.sys.Sys } {
+    let j = Job { phase: .Look, kind: kind.clone() }
+    let .Some(procs) = bloodtrail.sys.snapshot() else {
+        j.notes.push("Cannot see what is running, so nothing is cleaned.")
+        return j
+    }
+    for it in items {
+        if it.kind != kind || it.path.is_empty() { continue }
+        let way = bloodtrail.junk.way(it)
+        if way == .Never { j.notes.push("${it.label}: not cleaned by BLOOD TRAIL"); continue }
+        // The true address decides, not the one the system's settings claim.
+        let root = bloodtrail.sys.real(it.path) ?? ""
+        if root.is_empty() || !bloodtrail.junk.fits(it, root) { j.notes.push("${it.label}: an unusual place, left alone"); continue }
+        let t = Spot { label: it.label.clone(), root: move root, way, owners: bloodtrail.junk.owners(it), games: bloodtrail.junk.games(it) }
+        let why = trouble(t, procs)
+        if why.is_empty() { j.spots.push(move t) } else { j.notes.push(move why) }
+    }
+    j
+}
+
+/// Lists at most `budget` folders. True when the whole list is ready.
+pub fn look(mut j: Job, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
+    for _i in 0..budget {
+        if j.files.len() >= MOST { j.notes.push("A long list: clean it, then look again for the rest."); finish(mut j); return true }
+        if j.todo.is_empty() {
+            if j.unit { close_unit(mut j); continue }
+            if j.units.len() > 0 { open_unit(mut j); continue }
+            if j.at < j.spots.len() { j.at += 1; open_spot(mut j); continue }
+            finish(mut j)
+            return true
+        }
+        let dir = j.todo.pop() catch { NotFound => { continue } }
+        let old = j.spots[j.at - 1].way == .Old
+        let .Some(es) = bloodtrail.sys.list(under(j.spots[j.at - 1].root, dir)) else {
+            if old { j.bad = true }
+            continue
+        }
+        for e in es { consider(mut j, e, dir, old) }
+    }
+    false
+}
+
+fn open_spot(mut j: Job) needs { bloodtrail.sys.Sys } {
+    let k = j.at - 1
+    if j.spots[k].way == .Whole { j.unit = true; j.bad = false; j.todo = [""]; return }
+    if !hold(mut j, k) { j.notes.push("${j.spots[k].label}: cannot see which files are in use"); return }
+    if bloodtrail.sys.list(j.spots[k].root) is .Some(es) { for e in es { j.units.push(bloodtrail.sys.Entry { name: e.name.clone(), dir: e.dir, link: e.link, size: e.size, twin: e.twin, id: e.id, age: e.age }) } }
+}
+
+/// Notes what programs hold open under this spot. False if the system will not say.
+fn hold(mut j: Job, k: u64) -> bool needs { bloodtrail.sys.Sys } {
+    let root = j.spots[k].root.clone()
+    let .Some(open) = bloodtrail.sys.held(root) else { return false }
+    let .Some(procs) = bloodtrail.sys.snapshot() else { return false }
+    for p in procs { if p.path is .Some(f) { open.push(f.clone()) } }
+    let start = "$root${bloodtrail.sys.SLASH}"
+    for f in open {
+        if !bloodtrail.sys.starts(f, start) { continue }
+        // The whole thing in the temp folder stays, not only the open file.
+        let rest = f[start.len()..f.len()].clone()
+        let end = rest.find(bloodtrail.sys.SLASH) catch { NotFound => rest.len() }
+        let _ = j.held.insert("$k|${std.text.lower(rest[0..end].clone())}")
+    }
+    true
+}
+
+fn open_unit(mut j: Job) {
+    let e = j.units.pop() catch { NotFound => { return } }
+    j.unit = true
+    j.bad = bloodtrail.junk.spared(e.name) || j.held.contains("${j.at - 1}|${std.text.lower(e.name)}")
+    if !j.bad { consider(mut j, e, "", true) }
+}
+
+fn consider(mut j: Job, e: bloodtrail.sys.Entry, dir: str, old: bool) {
+    if j.bad { return }
+    // A link is never followed and never deleted.
+    if e.link || e.name.is_empty() { if old { j.bad = true }; return }
+    if precious(e.name) || (old && e.age < DAYS * 86400) { j.bad = true; return }
+    let path = if dir.is_empty() { e.name.clone() } else { "$dir${bloodtrail.sys.SLASH}${e.name}" }
+    if e.dir {
+        j.unit_dirs.push(path.clone())
+        j.todo.push(move path)
+    } else { j.unit_files.push(File { spot: j.at - 1, path: move path, size: e.size, id: e.id }) }
+}
+
+fn close_unit(mut j: Job) {
+    let old = j.spots[j.at - 1].way == .Old
+    if j.bad {
+        if old { j.kept += 1 } else { j.notes.push("${j.spots[j.at - 1].label}: holds something unexpected, left alone") }
+    } else {
+        for f in j.unit_files {
+            if j.ids.insert(f.id) || f.id == 0 { j.bytes += f.size }
+            j.files.push(File { spot: f.spot, path: f.path.clone(), size: f.size, id: f.id })
+        }
+        if old { for d in j.unit_dirs { j.dirs.push((j.at - 1, d.clone())) } }
+    }
+    j.unit = false
+    j.bad = false
+    j.todo = []
+    j.unit_files = []
+    j.unit_dirs = []
+}
+
+fn finish(mut j: Job) {
+    if j.kept > 0 { j.notes.push("${j.kept} things in use or changed in the last $DAYS days stay") }
+    let keys: Vec<(u64, u64)> = []
+    for i in 0..j.files.len() { keys.push((j.files[i].size, i)) }
+    keys.sort_by { a, b => b.0.cmp(a.0) }
+    for i in 0..std.num.min(keys.len(), 500) { j.shown.push(keys[i].1) }
+    j.units = []
+    j.todo = []
+    j.phase = .Ready
+}
+
+pub fn full(j: Job, f: File) -> str { under(j.spots[f.spot].root, f.path) }
+
+/// Looks again at what is running. A program that was opened meanwhile keeps its files.
+pub fn recheck(mut j: Job) needs { bloodtrail.sys.Sys } {
+    let seen = bloodtrail.sys.snapshot()
+    for i in 0..j.spots.len() {
+        if seen is .Some(procs) { if !trouble(j.spots[i], procs).is_empty() { j.spots[i].stop = true } } else { j.spots[i].stop = true }
+    }
+}
+
+/// Before the first file goes, after the yes.
+pub fn begin(mut j: Job) needs { bloodtrail.sys.Sys } {
+    if j.phase != .Ready { return }
+    recheck(mut j)
+    for k in 0..j.spots.len() { if j.spots[k].way == .Old && !hold(mut j, k) { j.spots[k].stop = true } }
+    j.phase = .Work
+}
+
+/// The first part of an address: the thing in the temp folder it belongs to.
+fn first(path: str) -> str {
+    let end = path.find(bloodtrail.sys.SLASH) catch { NotFound => path.len() }
+    path[0..end].clone()
+}
+
+/// The files of one unit stand together in the list.
+fn try_unit(mut j: Job, from: u64, unit: str) needs { bloodtrail.sys.Sys } {
+    j.tried = unit.clone()
+    let i = from
+    while i < j.files.len() && "${j.files[i].spot}|${std.text.lower(first(j.files[i].path))}" == unit {
+        if bloodtrail.sys.wipe(j.spots[j.files[i].spot].root, j.files[i].path, j.files[i].id, DAYS * 86400, false).is_none() { let _ = j.held.insert(unit.clone()); return }
+        i += 1
+    }
+}
+
+/// Deletes at most `budget` files of the list. True when it is through.
+pub fn wipe(mut j: Job, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
+    if j.phase != .Work { return true }
+    for _i in 0..budget {
+        if j.next >= j.files.len() {
+            // Emptied folders, the inner ones first. One with anything left in it stays by itself.
+            for i in 0..j.dirs.len() {
+                let d = j.dirs[j.dirs.len() - 1 - i]
+                if !j.spots[d.0].stop { let _ = bloodtrail.sys.unfold(j.spots[d.0].root, d.1) }
+            }
+            j.phase = .Done
+            return true
+        }
+        let k = j.next
+        j.next += 1
+        let spot = j.files[k].spot
+        let old = j.spots[spot].way == .Old
+        if j.spots[spot].stop { j.left += 1; continue }
+        if old {
+            let unit = "$spot|${std.text.lower(first(j.files[k].path))}"
+            // An old folder goes as a whole or stays as a whole: every file in it is tried before the first one goes.
+            if unit != j.tried { try_unit(mut j, k, unit) }
+            if j.held.contains(unit) { j.left += 1; continue }
+        }
+        if bloodtrail.sys.wipe(j.spots[spot].root, j.files[k].path, j.files[k].id, if old { DAYS * 86400 } else { 0 }, true) is .Some(b) { j.gone += 1; j.freed += b } else { j.left += 1 }
+    }
+    false
+}

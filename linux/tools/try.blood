@@ -1,0 +1,31 @@
+/// Only for `try.sh`: does one thing the window does after a yes. Never part of a release.
+namespace bloodtrail.trial
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } { provide { bloodtrail.sys.Sys } {
+        let a = std.os.args()
+        let what = a[a.len() - 2].clone()
+        let with = a[a.len() - 1].clone()
+        let said = "?"
+        if what == "samples" {
+            // How much work the readings alone are, without a window.
+            let st = bloodtrail.scan.State.new()
+            for _i in 0..with.len() { let _ = bloodtrail.scan.sample(mut st) }
+            said = "done"
+        } else if what == "on" || what == "off" {
+            said = "no such entry"
+            for it in bloodtrail.startup.items() { if it.value == with { said = "${bloodtrail.startup.set(it.id(), what == "on")}" } }
+        } else {
+            let st = bloodtrail.scan.State.new()
+            let s = bloodtrail.scan.sample(mut st)
+            for app in s.apps { for m in app.members { if "${m.pid}" == with {
+                if what == "devices" { said = "${bloodtrail.model.use_text(app.mic, s.time)},${bloodtrail.model.use_text(app.cam, s.time)}" }
+                let ts = bloodtrail.act.targets(app)
+                if what == "windows" { said = "${bloodtrail.act.windows(ts).len()}" }
+                if what == "close" { let d = bloodtrail.act.close(ts); said = "${d.reached},${d.refused}" }
+                if what == "force" { let d = bloodtrail.act.force(ts); said = "${d.reached},${d.refused}" }
+            } } }
+        }
+        std.sys.Stdio.write_out("$said\n")?
+    } }
+}

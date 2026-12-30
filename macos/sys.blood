@@ -1,5 +1,6 @@
-/// What the program asks of macOS, through `mac.m`. Nothing here deletes files or connects to anything.
-/// Three calls change something, each only after a yes in the window: `ask_close`, `stop` and `switch_agent`.
+/// What the program asks of macOS, through `mac.m`. Nothing here connects to anything.
+/// Five calls change something, each only after a yes in the window: `ask_close`, `stop`, `switch_agent`,
+/// and `wipe` and `unfold`, the only two that delete.
 namespace bloodtrail.sys
 
 pub extern service Sys {
@@ -19,11 +20,16 @@ pub extern service Sys {
     fn temp(mut out: [u8]) -> u64 = "bt_temp"
     fn exists(p: [u8]) -> i32 = "bt_exists"
     fn dir_open(p: [u8]) -> u64 = "bt_dir_open"
-    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32) -> u64 = "bt_dir_next"
+    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32, mut twin: u64, mut id: u64, mut age: u64) -> u64 = "bt_dir_next"
+    fn real(p: [u8], mut out: [u8]) -> u64 = "bt_real"
+    fn wipe(root: [u8], p: [u8], id: u64, age: u64, really: i32, mut room: u64) -> i32 = "bt_wipe"
+    fn unfold(root: [u8], p: [u8]) -> i32 = "bt_unfold"
+    fn held(root: [u8], mut out: [u8]) -> i64 = "bt_held"
     fn dir_close(d: u64) = "bt_dir_close"
     fn agent(p: [u8], mut out: [u8], mut flags: u32) -> u64 = "bt_agent"
     fn disabled(mut out: [u8]) -> i64 = "bt_disabled"
     fn switch(label: [u8], on: i32) -> i32 = "bt_switch"
+    fn seen() -> i32 = "bt_seen"
     fn mic(mut out: [u64]) -> i64 = "bt_mic"
 }
 
@@ -39,8 +45,12 @@ pub const FIXED_BY: str = "System Settings can do it: Login Items."
 pub const HERE: str = "this mac"
 /// Clear of the three round window buttons, also in the smallest window.
 pub const LOGO_X: f32 = 100.0
+/// The headline font, its size against Impact, and its height above the line.
+pub fn head_font() -> str { "Impact" }
+pub const HEAD_FIT: f32 = 1.0
+pub const HEAD_UP: f32 = 1.009
 /// Menlo is wider than Consolas. This brings its letters to the same width.
-pub const MONO_FONT: str = "Menlo"
+pub fn mono_font() -> str { "Menlo" }
 pub const MONO_FIT: f32 = 0.9135
 pub const MONO_UP: f32 = 0.92
 
@@ -121,11 +131,11 @@ pub fn process_path(_pid: u32) -> Option<str> { .None }
 /// A Mac app is named by its bundle.
 pub fn description(_path: str) -> Option<str> { .None }
 
-/// Open connections of your own programs to other machines, and whether macOS showed all of those.
-pub fn connections() -> (Vec<bloodtrail.model.Conn>, bool) needs { Sys } {
+/// Open connections of your own programs, from the list just read, to other machines, and whether macOS showed all of those.
+pub fn connections(list: Option<Vec<bloodtrail.model.Proc>>) -> (Vec<bloodtrail.model.Conn>, bool) needs { Sys } {
     let out: Vec<bloodtrail.model.Conn> = []
     let complete = true
-    let .Some(ps) = snapshot() else { return (move out, false) }
+    let .Some(ps) = list else { return (move out, false) }
     let buf = Vec.filled<u8>(81920, 0)
     for p in ps {
         if !p.readable { continue }
@@ -136,9 +146,9 @@ pub fn connections() -> (Vec<bloodtrail.model.Conn>, bool) needs { Sys } {
     (move out, complete)
 }
 
-pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64 }
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub age: u64 = 0 }
 
-/// One folder listing, names and sizes only. `.None` if macOS refused.
+/// One folder listing, names and sizes only. `twin` is the same for every name of one file, and 0 if it has only one. `.None` if macOS refused.
 pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     let d = Sys.dir_open(dir)
     if d == 0 { return .None }
@@ -147,18 +157,70 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     loop {
         let size: u64 = 0
         let kind: u32 = 0
-        let n = Sys.dir_next(d, mut buf, mut size, mut kind)
+        let twin: u64 = 0
+        let id: u64 = 0
+        let age: u64 = 0
+        let n = Sys.dir_next(d, mut buf, mut size, mut kind, mut twin, mut id, mut age)
         if n == 0 { break }
         let name = text(buf, n)
         // A name that is not text cannot be opened by name, so it is not followed.
         let link = kind == 2 || name.is_empty()
-        out.push(Entry { name: move name, dir: kind == 1, link, size })
+        out.push(Entry { name: move name, dir: kind == 1, link, size, twin, id, age })
     }
     Sys.dir_close(d)
     .Some(move out)
 }
 
+pub const SLASH: str = "/"
+pub const BIN: str = "the Trash"
+
+/// `name` is in small letters: `google chrome helper` belongs to `google chrome`, `archive` not to `arc`.
+pub fn is_program(name: str, owner: str) -> bool {
+    if !name.starts_with(owner) { return false }
+    if name.len() == owner.len() { return true }
+    let c = name.byte(owner.len())
+    !(c >= 'a' && c <= 'z')
+}
+pub fn starts(path: str, with: str) -> bool { path.starts_with(with) }
+
+/// What programs hold open under a folder. `.None` if that cannot be told.
+pub fn held(root: str) -> Option<Vec<str>> needs { Sys } {
+    let b = Vec.filled<u8>(1048576, 0)
+    let n = Sys.held(root, mut b)
+    if n < 0 { return .None }
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..n.to_u64() {
+        if b[i] != 0 { continue }
+        out.push(std.text.from_utf8_slice(b.view_of()[from..i]) catch { Malformed => { return .None } })
+        from = i + 1
+    }
+    .Some(move out)
+}
+
+/// The true address of a folder that is not itself a link.
+pub fn real(path: str) -> Option<str> needs { Sys } {
+    let b = Vec.filled<u8>(4096, 0)
+    let n = Sys.real(path, mut b)
+    if n == 0 { return .None }
+    .Some(text(b, n))
+}
+
+/// Deletes one file of the list, for good, if it is still the same file and at least `age` seconds old.
+/// Without `really` it only makes sure that it could. How much room that made, `.None` if it stays.
+pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
+    let room: u64 = 0
+    if Sys.wipe(root, path, id, age, if really { 1 } else { 0 }, mut room) == 0 { return .None }
+    .Some(room)
+}
+
+/// Removes one folder if it is empty.
+pub fn unfold(root: str, path: str) -> bool needs { Sys } { Sys.unfold(root, path) != 0 }
+
 pub fn exists(path: str) -> bool needs { Sys } { Sys.exists(path) != 0 }
+
+/// A folder itself, not a link to one.
+pub fn real_folder(path: str) -> bool needs { Sys } { Sys.exists(path) == 2 }
 
 pub fn home() -> str needs { Sys } {
     let b = Vec.filled<u8>(1024, 0)
@@ -196,13 +258,13 @@ pub fn stop(pid: u32, born: u64) -> Option<bool> needs { Sys } {
     match Sys.kill(pid, born) { 1 => .Some(true), 0 => .Some(false), _ => .None }
 }
 
-/// (label, starts by itself, switched off in its file) of one launch agent.
-pub fn agent(path: str) -> Option<(str, bool, bool)> needs { Sys } {
+/// The label of one launch agent, and flags: 1 starts at sign in, 2 switched off in its file, 4 on a schedule, 8 when something changes.
+pub fn agent(path: str) -> Option<(str, u32)> needs { Sys } {
     let b = Vec.filled<u8>(1024, 0)
     let f: u32 = 0
     let n = Sys.agent(path, mut b, mut f)
     if n == 0 { return .None }
-    .Some((text(b, n), f & 1 != 0, f & 2 != 0))
+    .Some((text(b, n), f))
 }
 
 pub fn disabled_text() -> Option<str> needs { Sys } {
@@ -213,6 +275,9 @@ pub fn disabled_text() -> Option<str> needs { Sys } {
 }
 
 pub fn switch_agent(label: str, on: bool) -> bool needs { Sys } { Sys.switch(label, if on { 1 } else { 0 }) != 0 }
+
+/// False while the window is hidden, minimised or fully covered.
+pub fn seen() -> bool needs { Sys } { Sys.seen() != 0 }
 
 /// Processes using a microphone now. `.None` if macOS cannot say.
 pub fn mic_pids() -> Option<Vec<u32>> needs { Sys } {

@@ -20,9 +20,14 @@ int64_t bt_tcp(uint32_t p, b *o, size_t c) { (void)c; if (p != 401) return 0; me
 int64_t bt_apps(u *o, size_t c) { (void)c; o[0] = 400; o[1] = 500; return 2; }
 int32_t bt_quit(uint32_t p) { (void)p; return 0; } int32_t bt_kill(uint32_t p, u t) { (void)p; (void)t; return 0; }
 u bt_home(b *o, size_t c) { return put("/Users/test", o, c); } u bt_temp(b *o, size_t c) { return put("/tmp/test", o, c); }
-int32_t bt_exists(const b *p, size_t n) { return n == 9 && !memcmp(p, "/tmp/test", 9); }
+int32_t bt_exists(const b *p, size_t n) { return n == 9 && !memcmp(p, "/tmp/test", 9) ? 2 : 0; }
 u bt_dir_open(const b *p, size_t n) { at = 0; return bt_exists(p, n); } void bt_dir_close(u d) { (void)d; }
-u bt_dir_next(u d, b *o, size_t c, u *s, uint32_t *k) { (void)d; if (at++ > 2) return 0; *s = 4096; *k = 0; return put("file", o, c); }
+u bt_dir_next(u d, b *o, size_t c, u *s, uint32_t *k, u *w, u *i, u *g) { (void)d; if (at++ > 2) return 0; *s = 4096; *k = 0; *w = 0; *i = 7; *g = 0; return put("file", o, c); }
 u bt_agent(const b *p, size_t n, b *o, size_t c, uint32_t *f) { (void)p; (void)n; (void)o; (void)c; *f = 0; return 0; }
 int64_t bt_disabled(b *o, size_t c) { (void)o; (void)c; return 0; } int32_t bt_switch(const b *l, size_t n, int32_t v) { (void)l; (void)n; (void)v; return 0; }
+int32_t bt_seen(void) { return 1; }
+u bt_real(const b *p, size_t n, b *o, size_t c) { (void)p; (void)n; (void)o; (void)c; return 0; }
+int32_t bt_wipe(const b *r, size_t m, const b *p, size_t n, u i, u a, int32_t y, u *q) { (void)r; (void)m; (void)p; (void)n; (void)i; (void)a; (void)y; *q = 0; return 0; }
+int32_t bt_unfold(const b *r, size_t m, const b *p, size_t n) { (void)r; (void)m; (void)p; (void)n; return 0; }
+int64_t bt_held(const b *r, size_t m, b *o, size_t c) { (void)r; (void)m; (void)o; (void)c; return -1; }
 int64_t bt_mic(u *o, size_t c) { (void)c; o[0] = 401; return 1; }
