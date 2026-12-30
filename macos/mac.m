@@ -2,6 +2,7 @@
 // Five calls change something, each only after a yes in the window: bt_quit, bt_kill, bt_switch, and bt_wipe and bt_unfold in wipe.h, the only two that delete.
 #import <AppKit/AppKit.h>
 #import <CoreAudio/CoreAudio.h>
+#import <QuartzCore/CAMetalLayer.h>
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <dlfcn.h>
@@ -140,11 +141,17 @@ int64_t bt_tcp(uint32_t pid, uint8_t *out, size_t cap) {
     free(f); return count;
 }
 
+// The toolkit keeps three pictures of the whole window for fast animation, 16 MB each on a Retina screen. Two are enough here.
+static void bt_lean(NSView *v) {
+    if ([v.layer isKindOfClass:CAMetalLayer.class] && ((CAMetalLayer *)v.layer).maximumDrawableCount > 2) ((CAMetalLayer *)v.layer).maximumDrawableCount = 2;
+    for (NSView *in in v.subviews) bt_lean(in);
+}
+
 // 0 while no window of this program can be seen: hidden, minimised or fully covered.
 int32_t bt_seen(void) {
     @autoreleasepool {
         if (NSApp == nil) return 1;
-        for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.occlusionState & NSWindowOcclusionStateVisible)) return 1;
+        for (NSWindow *w in NSApp.windows) if (w.isVisible && (w.occlusionState & NSWindowOcclusionStateVisible)) { bt_lean(w.contentView); return 1; }
         return 0;
     }
 }

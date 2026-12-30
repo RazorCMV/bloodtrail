@@ -10,7 +10,7 @@ compile() { # compile OUT FLAGS... : one program, for every kind of Mac asked fo
     local to=$1 parts=() a; shift
     for a in "${archs[@]}"; do
         clang -arch "$a" -fobjc-arc -I../../shared -c ../mac.m -o "$out/mac-$a.o"
-        swiftc -target "$a-apple-macosx15.0" -O -Xlinker -dead_strip -import-objc-header Bridge.h Metrics.swift "$out/mac-$a.o" -framework CoreAudio -framework AppKit "$@" -o "$out/part-$a"
+        swiftc -target "$a-apple-macosx15.0" -O -Xlinker -dead_strip -import-objc-header Bridge.h Metrics.swift "$out/mac-$a.o" -framework CoreAudio -framework AppKit -framework QuartzCore "$@" -o "$out/part-$a"
         parts+=("$out/part-$a")
     done
     lipo -create "${parts[@]}" -output "$to"
