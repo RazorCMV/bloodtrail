@@ -36,6 +36,10 @@ pub extern service Sys {
 /// Words and measures that differ between systems.
 pub const SYSTEM: str = "macOS"
 pub const OTHER: str = "macOS and other"
+/// Memory that no listed process accounts for.
+pub const LOOSE: str = "Not in any process, or hidden by macOS"
+/// Whether the CPU use of other users' processes is hidden along with their memory.
+pub const HIDES_CPU: bool = true
 pub const TCP_NOTE: str = "tcp only, your own programs"
 pub const QUIET_1: str = "It has no window or menu bar icon to ask."
 pub const QUIET_2: str = "If it has its own way to quit, use that: it is safer."

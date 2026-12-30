@@ -25,6 +25,8 @@ pub struct Snapshot {
     pub servers: Option<u64> = .None
     /// Biggest first.
     pub apps: Vec<bloodtrail.model.App> = []
+    /// Processes that belong to no app.
+    pub rest: Vec<bloodtrail.model.Member> = []
     /// Connections that belong to no app.
     pub other_conns: Vec<bloodtrail.model.Conn> = []
     pub conns: Vec<bloodtrail.model.Conn> = []
@@ -80,7 +82,8 @@ pub fn sample(mut s: State) -> Snapshot needs { bloodtrail.sys.Sys } {
         ps[i].path = move p
     }
     let apps = bloodtrail.model.group(ps, s.root, s.cpu)
-    if !s.ready { for i in 0..apps.len() { apps[i].cpu = 0; for q in 0..apps[i].members.len() { apps[i].members[q].cpu = 0 } } }
+    snap.rest = bloodtrail.model.others(ps, s.root, s.cpu)
+    if !s.ready { for q in 0..snap.rest.len() { snap.rest[q].cpu = 0 }; for i in 0..apps.len() { apps[i].cpu = 0; for q in 0..apps[i].members.len() { apps[i].members[q].cpu = 0 } } }
     bloodtrail.model.guard(mut apps, ps, bloodtrail.sys.Sys.own_pid())
     bloodtrail.model.attach_conns(mut apps, ps, s.root, conns, complete)
     uses(mut apps)

@@ -26,6 +26,9 @@ foreach($r in $rows){ if($r[1] -ne '0' -and $pw.ContainsKey($r[1])){ $sb+=$r[2];
 Row 'Sum of private memory, MB (within 2%)' ([int]($sb/1MB)) ([int]($sp/1MB)) ([math]::Abs($sb-$sp)/$sp -lt .02)
 Row 'Processes with matching private memory' $same ($same+$off.Count) ($off.Count -eq 0)
 $off | % { "    $_" }
+$r=@($t | ? { $_[0] -eq 'rest' }); $am=0;$an=0; $t | ? { $_[0] -eq 'app' } | % { $am+=[double]$_[2]; $an+=[int]$_[4] }; $rm=0; $r | % { $rm+=[double]$_[3] }
+Row 'Apps and system row, processes (less idle)' ($an+$r.Count) ([int]$k.procs-1) ($an+$r.Count -eq [int]$k.procs-1)
+Row 'Apps, system row and loose, MB' ([int](($am+$rm+$k.loose)/1MB)) ([int]($k.mem_used/1MB)) ([math]::Abs($am+$rm+$k.loose-$k.mem_used) -lt 1MB)
 $cn=@($t | ? { $_[0] -eq 'conn' } | % { "$($_[1]) $($_[2]):$($_[3])" } | sort -Unique)
 $pn=@($net | % { "$($_.OwningProcess) $($_.RemoteAddress -replace '%.*','' -replace '^::ffff:(?=\d+\.)',''):$($_.RemotePort)" } | sort -Unique)
 $d=@(Compare-Object $cn $pn)

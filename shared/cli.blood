@@ -17,6 +17,8 @@ fn tsv(s: bloodtrail.scan.Snapshot) -> str {
     o.push("disk_free\t${opt(s.disk_free)}\nservers\t${opt(s.servers)}\nprocs\t${opt(s.procs)}\nhidden\t${s.hidden}\n")
     for a in s.apps { o.push("app\t${a.name}\t${a.mem}\t${a.cpu}\t${a.procs}\t${opt(a.servers)}\t${bloodtrail.model.use_text(a.mic, s.time)}\t${bloodtrail.model.use_text(a.cam, s.time)}\t${a.path}\n") }
     for p in s.raw { o.push("proc\t${p.0}\t${p.1}\n") }
+    for m in s.rest { o.push("rest\t${m.pid}\t${m.name}\t${if m.known { "${m.mem}" } else { "unknown" }}\t${m.cpu}\n") }
+    o.push("loose\t${opt(bloodtrail.model.loose(s.mem_used, s.apps, s.rest))}\n")
     for c in s.conns { o.push("conn\t${c.pid}\t${c.addr}\t${c.port}\n") }
     o
 }

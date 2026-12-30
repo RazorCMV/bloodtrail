@@ -80,7 +80,7 @@ jobs:
           openbox >/dev/null 2>&1 & sleep 1; xterm -e sleep 200 & dist/BloodTrail/BloodTrail > app.log 2>&1 & p=$!; sleep 9
           if ! kill -0 $p; then wait $p; echo "ended with $?"; cat app.log; exit 1; fi
           w=$(xdotool search --name 'BLOOD TRAIL' | tail -1); shot() { import -window root "window$1.png"; }; key() { xdotool windowactivate --sync $w key $1; sleep 3; }
-          shot 1; key 2; shot 2; key 4; shot 4; key 3; shot 3
+          shot 1; key 2; shot 2; key Up; key Return; shot 2open; key 4; shot 4; key 3; shot 3
           dd if=/dev/zero of="$HOME/.cache/pip/b" bs=1M count=900 2>/dev/null; key 1; key 3; shot 3again
           t() { ps -o cputimes= -p $p; }; ps -o rss,time,etime -p $p; grep Anonymous /proc/$p/smaps_rollup; key 1; sleep 3
           j() { awk '{print $14+$15}' /proc/$p/stat; }; a=$(j); sleep 15; b=$(j); xdotool windowminimize $w; sleep 2; c=$(j); sleep 15; d=$(j); echo "15 s of 100 Hz ticks: open $((b-a)), minimised $((d-c))"

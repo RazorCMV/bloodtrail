@@ -35,8 +35,8 @@ pub enum Use {
 
 pub struct Consent { pub id: str, pub start: Option<u64>, pub stop: Option<u64> }
 
-/// One process inside an app.
-pub struct Member { pub pid: u32, pub name: str, pub mem: u64, pub cpu: u64, pub created: u64 = 0 }
+/// One process inside an app, or one that belongs to none. `known` is false if the system hides its memory.
+pub struct Member { pub pid: u32, pub name: str, pub mem: u64, pub cpu: u64, pub created: u64 = 0, pub known: bool = true }
 
 pub struct App {
     pub key: str
@@ -91,6 +91,28 @@ pub fn group(ps: Vec<Proc>, root: str, prev: Map<str, u64>) -> Vec<App> {
         if p is .Some(s) { if !apps[at].paths.contains(s) { apps[at].paths.push(s.clone()) } }
     }
     apps
+}
+
+/// The processes that belong to no app: the system, services, other users.
+/// Pid 0 is left out: on Windows it is the idle time, not a program.
+pub fn others(ps: Vec<Proc>, root: str, prev: Map<str, u64>) -> Vec<Member> {
+    let own = owners(ps, root)
+    let out: Vec<Member> = []
+    for i in 0..ps.len() {
+        if own[i].is_some() || ps[i].pid == 0 { continue }
+        out.push(Member { pid: ps[i].pid, name: ps[i].name.clone(), mem: ps[i].private_ws, cpu: cpu_delta(ps[i], prev), created: ps[i].created, known: ps[i].readable })
+    }
+    out
+}
+
+/// Memory in use that no listed process accounts for. `.None` if the processes add up to more:
+/// a Mac counts compressed memory at full size.
+pub fn loose(used: Option<u64>, apps: Vec<App>, rest: Vec<Member>) -> Option<u64> {
+    let .Some(all) = used else { return .None }
+    let sum: u64 = 0
+    for a in apps { sum += a.mem }
+    for m in rest { if m.known { sum += m.mem } }
+    if all > sum { .Some(all - sum) } else { .None }
 }
 
 pub fn cpu_key(p: Proc) -> str { "${p.pid}:${p.created}" }
