@@ -4,13 +4,13 @@
 
 A CCleaner alternative that also shows what your apps do behind your back. Built from scratch in [Blood](https://blood-lang.org), for Windows, Mac and Linux (beta). Unofficial.
 
-**[Download](../../releases)** · [What it shows](#what-it-shows) · [What it never does](#what-it-never-does) · [Cleaning](#cleaning) · [What it can't see](#what-it-cant-see) · [Build it yourself](#build-it-yourself)
+**[Download](../../releases)** · [What it shows](#what-it-shows) · [What it never does](#what-it-never-does) · [Cleaning](#cleaning) · [Mac widgets](#mac-widgets) · [What it can't see](#what-it-cant-see) · [Build it yourself](#build-it-yourself)
 
 ![The TRAIL screen: 38 servers, and which apps are talking to them](docs/trail.png)
 
 **It cleans too, carefully.** You see the list of files first, and nothing is deleted until you confirm. [What it cleans and what it leaves alone](#cleaning).
 
-The pictures here use made-up apps and addresses. The real app shows only what it reads from your computer, and says "unknown" when it can't read something.
+The pictures of the app use made-up apps and addresses. The real app shows only what it reads from your computer, and says "unknown" when it can't read something.
 
 ## What it shows
 
@@ -40,6 +40,10 @@ It changes something only when you click and confirm: closing an app, switching 
 
 ![The list of files that would go, before anything is deleted](docs/clean.png)
 
+| It asks first | Then it says what went |
+|---|---|
+| ![The question: delete 33.5 GB?](docs/clean-ask.png) | ![The result: 33.5 GB freed](docs/clean-done.png) |
+
 Deleted files are gone for good; they don't go to the recycle bin. So the rules are strict:
 
 | | What can go |
@@ -56,6 +60,12 @@ Deleted files are gone for good; they don't go to the recycle bin. So the rules 
 
 `windows/tools/clean.ps1` and `tools/clean.sh` check this in a made-up home folder full of traps.
 
+## Mac widgets
+
+![Six live widgets on a Mac desktop](docs/mac-desktop.png)
+
+Memory, CPU, disk, top processes and servers, live on your desktop. A separate small app by [BowTiedSwan](https://github.com/BowTiedSwan). This picture is from one of GitHub's Macs with real readings; the wallpaper is not part of the download. [More about them](macos/widgets/README.md).
+
 ## Install
 
 Download the file for your system from [Releases](../../releases).
@@ -66,7 +76,7 @@ Download the file for your system from [Releases](../../releases).
 
 **Linux, beta** (64-bit Intel or AMD, Ubuntu 24.04 or a system as new): unpack `BloodTrail-linux-x86_64.tar.gz` and run `./BloodTrail` in the folder. Keep the files together: the fonts and the drawing library lie beside the program. It needs a Vulkan driver, which current desktops have. It has only run on GitHub's test machines, which have no graphics card, so [tell me](../../issues) how it works on yours.
 
-**Mac desktop widgets, optional**: unzip `BloodTrail-widgets-mac.zip` and open `Blood Trail Widgets.app`, a separate small app made by [BowTiedSwan](https://github.com/BowTiedSwan). It puts live tiles on the desktop, and macOS blocks it the first time in the same way. [More about them](macos/widgets/README.md).
+**Mac desktop widgets, optional**: unzip `BloodTrail-widgets-mac.zip` and open `Blood Trail Widgets.app`. macOS blocks it the first time in the same way.
 
 ## How light it is
 
