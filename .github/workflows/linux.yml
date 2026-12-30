@@ -1,8 +1,8 @@
 # Builds the Linux version, then runs it on a second machine that has no wgpu-native, and compares its numbers with Linux's own tools.
 name: linux
 on:
-  push: { branches: [main], paths: [shared/**, linux/**, licenses/**, .github/workflows/linux.yml] }
-  pull_request: { paths: [shared/**, linux/**, licenses/**, .github/workflows/linux.yml] }
+  push: { branches: [main], paths: [shared/**, tools/**, linux/**, licenses/**, .github/workflows/linux.yml] }
+  pull_request: { paths: [shared/**, tools/**, linux/**, licenses/**, .github/workflows/linux.yml] }
   workflow_dispatch: {}
 permissions: { contents: read }
 concurrency: { group: linux, cancel-in-progress: true }
@@ -29,7 +29,7 @@ jobs:
       - name: What it needs from the system
         run: |
           cd out/linux/dist/BloodTrail; for f in BloodTrail libwgpu_native.so; do echo "== $f"; readelf -d "$f" | grep -E 'NEEDED|RUNPATH|RPATH'; objdump -T "$f" | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1; done
-      - run: cd out/linux/dist && tar -czf linux.tgz BloodTrail-linux-x86_64.tar.gz bt try
+      - run: cd out/linux/dist && tar -czf linux.tgz BloodTrail-linux-x86_64.tar.gz bt try tryclean
       - uses: actions/upload-artifact@v4
         with: { name: linux, path: out/linux/dist/linux.tgz, retention-days: 14 }
   numbers:
@@ -58,6 +58,8 @@ jobs:
         with: { name: linux, path: dist }
       - run: cd dist && tar -xzf linux.tgz && tar -xzf BloodTrail-linux-x86_64.tar.gz
       - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb openbox xterm pulseaudio pulseaudio-utils fonts-dejavu-core
+      - name: Cleaning takes nothing else
+        run: bash tools/clean.sh dist/tryclean
       - name: Close, switch, listen
         run: |
           Xvfb :99 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 1; export DISPLAY=:99; openbox >/dev/null 2>&1 & sleep 1

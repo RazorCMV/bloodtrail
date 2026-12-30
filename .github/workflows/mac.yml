@@ -1,8 +1,8 @@
 # Builds the Mac version, then runs it on both kinds of Mac and compares its numbers with macOS's own tools.
 name: mac
 on:
-  push: { branches: [main], paths: [shared/**, macos/**, assets/icon-1024.png, .github/workflows/mac.yml] }
-  pull_request: { paths: [shared/**, macos/**, assets/icon-1024.png, .github/workflows/mac.yml] }
+  push: { branches: [main], paths: [shared/**, tools/**, macos/**, assets/icon-1024.png, .github/workflows/mac.yml] }
+  pull_request: { paths: [shared/**, tools/**, macos/**, assets/icon-1024.png, .github/workflows/mac.yml] }
   workflow_dispatch: {}
 permissions: { contents: read }
 concurrency: { group: mac, cancel-in-progress: true }
@@ -21,7 +21,7 @@ jobs:
           b=$(find "$RUNNER_TEMP/blood" -type f -name blood -perm +111 | head -1); dirname "$b" >> "$GITHUB_PATH"; "$b" --version
       - run: bash macos/build.sh test
       - run: bash macos/build.sh release
-      - run: cd out/macos/dist && tar -czf mac.tgz BloodTrail-mac.zip bt
+      - run: cd out/macos/dist && tar -czf mac.tgz BloodTrail-mac.zip bt tryclean
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: out/macos/dist/mac.tgz, retention-days: 14 }
   try:
@@ -40,6 +40,8 @@ jobs:
         run: bash macos/tools/verify.sh
       - name: Reported mistakes stay fixed
         run: bash macos/tools/issues.sh
+      - name: Cleaning takes nothing else
+        run: bash tools/clean.sh out/macos/dist/tryclean
       - name: Work while open and while hidden
         run: |
           cat > hide.swift <<'S'

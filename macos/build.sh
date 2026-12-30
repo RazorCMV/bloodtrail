@@ -2,7 +2,7 @@
 # Usage: bash macos/build.sh [test|release]   Puts shared/ and macos/ together in out/macos and builds there.
 # `test` also works on a Windows PC, against a made-up Mac. `release` needs a Mac with Apple silicon; the result also runs on Intel.
 set -eo pipefail; cd "$(dirname "$0")/.."; S=out/macos; mkdir -p "$S"; rm -f "${S:?}"/*.blood
-cp shared/*.h shared/*.blood macos/*.blood macos/package.lock macos/mac.m macos/tools/fake.c "$S/"; cd "$S"
+cp shared/*.h shared/*.blood macos/*.blood macos/package.lock macos/mac.m macos/tools/fake.c tools/try_clean.blood "$S/"; cd "$S"
 blood pkg fetch
 blood check
 if [ "$1" = test ]; then blood test; fi
@@ -18,7 +18,8 @@ both() { # both ENTRY OUT NAME: Apple silicon must work; without the Intel half 
 }
 both bloodtrail.app.main "$A/Contents/MacOS/BloodTrail" app
 both bloodtrail.cli.main dist/bt bt
-codesign --force --sign - dist/bt
+both bloodtrail.tryclean.main dist/tryclean tryclean
+codesign --force --sign - dist/bt dist/tryclean
 I=dist/BloodTrail.iconset; mkdir -p "$I"
 for s in 16 32 128 256 512; do
   sips -z $s $s ../../assets/icon-1024.png --out "$I/icon_${s}x$s.png" >/dev/null

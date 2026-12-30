@@ -2,19 +2,24 @@
 /// It drops every folder without `bt-fake` in its true address before it even looks.
 namespace bloodtrail.tryclean
 
+/// A made-up place, or the made-up temp folder that stands in for /tmp and carries a mark.
+fn fake(path: str) -> bool needs { bloodtrail.sys.Sys } {
+    (bloodtrail.sys.real(path) ?? "").contains("bt-fake") || (path == "/tmp" && bloodtrail.sys.real("/tmp/.bt-fake").is_some())
+}
+
 pub fn main() fails { std.sys.IoError } {
     provide { std.sys.Host } { provide { bloodtrail.sys.Sys } {
         let a = std.os.args()
         let go = a[a.len() - 1].clone()
         let items: Vec<bloodtrail.junk.Item> = []
         for it in bloodtrail.junk.places() {
-            if (bloodtrail.sys.real(it.path) ?? "").contains("bt-fake") { items.push(bloodtrail.junk.Item { kind: it.kind.clone(), label: it.label.clone(), path: it.path.clone(), bytes: .None }) }
+            if fake(it.path) { items.push(bloodtrail.junk.Item { kind: it.kind.clone(), label: it.label.clone(), path: it.path.clone(), bytes: .None }) }
         }
         let jobs: Vec<bloodtrail.clean.Job> = []
         for k in bloodtrail.junk.KINDS {
             let j = bloodtrail.clean.start(items, k)
             while !bloodtrail.clean.look(mut j, 20) {}
-            for t in j.spots { if !t.root.contains("bt-fake") { std.sys.Stdio.write_out("NOT FAKE ${t.root}\n")?; return } }
+            for t in j.spots { if !fake(t.root) { std.sys.Stdio.write_out("NOT FAKE ${t.root}\n")?; return } }
             for f in j.files { std.sys.Stdio.write_out("would\t$k\t${bloodtrail.clean.full(j, f)}\n")? }
             for x in j.notes { std.sys.Stdio.write_out("note\t$k\t$x\n")? }
             jobs.push(move j)
