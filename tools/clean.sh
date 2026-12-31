@@ -64,4 +64,4 @@ grep '^would' "$X/said" | cut -f3 | sort > "$X/would"; ok "the list shown is the
 ok "an emptied old folder is removed" "$(ls -d "$T/oldset" "$T/whole" 2>/dev/null)" ""; ok "empty folders of one that stays, stay" "$(ls -d "$T/grew/empty" "$T/hollow/a" | wc -l | tr -d ' ')" 2; ok "the library was loaded all along" "$(kill -0 $o && echo yes)" yes; ok "cache folders themselves stay" "$(ls -d "$G/Default/Cache/Cache_Data")" "$G/Default/Cache/Cache_Data"
 grep -E '^(done|note)' "$X/said"; kill $v $h $w $o
 if [ $mac ]; then chflags nouchg "$T/locked/y"; chmod -N "$T/acl/y"; else sudo chattr -i "$T/locked/y"; fi; chmod 755 "$T/ro/sub"
-echo "a look at $(ps -e | wc -l | tr -d ' ') processes:"; time run "$T" look > /dev/null; exit $bad
+echo "a look at $(ps -e | wc -l | tr -d ' ') processes:"; time run "$T" look > /dev/null; time run "$T" look > /dev/null; exit $bad

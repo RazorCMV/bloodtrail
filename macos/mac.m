@@ -287,12 +287,14 @@ int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
     int n = proc_listpids(PROC_UID_ONLY, getuid(), NULL, 0); if (n <= 0) return -1;
     n += 256 * (int)sizeof(pid_t); pid_t *p = malloc((size_t)n); if (!p) return -1;
     n = proc_listpids(PROC_UID_ONLY, getuid(), p, n); size_t at = 0; int ok = n > 0;
+    // 22 goes from mapped file to mapped file, the documented way through all memory, which takes seconds on an Intel Mac.
+    struct proc_regionwithpathinfo g; int files = proc_pidinfo(getpid(), 22, 0, &g, sizeof g) == (int)sizeof g && g.prp_vip.vip_path[0] ? 22 : PROC_PIDREGIONPATHINFO;
     for (int i = 0; ok && i < n / (int)sizeof *p; i++) {
         if (p[i] <= 0) continue;
         struct proc_vnodepathinfo v; if (proc_pidinfo(p[i], PROC_PIDVNODEPATHINFO, 0, &v, sizeof v) == (int)sizeof v) ok = bt_note(v.pvi_cdir.vip_path, root, rn, out, cap, &at);
         // A loaded library or mapped file is in use although nobody holds it open.
-        struct proc_regionwithpathinfo g; uint64_t from = 0;
-        while (ok && proc_pidinfo(p[i], PROC_PIDREGIONPATHINFO, from, &g, sizeof g) == (int)sizeof g) {
+        uint64_t from = 0;
+        while (ok && proc_pidinfo(p[i], files, from, &g, sizeof g) == (int)sizeof g) {
             if (g.prp_vip.vip_path[0]) ok = bt_note(g.prp_vip.vip_path, root, rn, out, cap, &at);
             uint64_t next = g.prp_prinfo.pri_address + g.prp_prinfo.pri_size; if (next <= from) break;
             from = next;
