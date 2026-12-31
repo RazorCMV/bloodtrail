@@ -136,6 +136,7 @@ pub fn guard(mut apps: Vec<App>, ps: Vec<Proc>, me: u32) {
             if at.is_none() || mine.is_none() { why = "${bloodtrail.sys.SYSTEM} will not say who runs it"; break }
             if at != mine { why = "it runs as a service or for another user"; break }
         }
+        if why.is_empty() && only_extension(apps[a]) { why = "only its extension runs, ${bloodtrail.sys.SYSTEM} starts and stops it" }
         apps[a].guard = move why
     }
 }

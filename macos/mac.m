@@ -282,7 +282,7 @@ int64_t bt_mic(uint64_t *out, size_t cap) {
     return -1;
 }
 
-// Files and folders under `root` that any program of yours has open, each ended by a zero. -1 if that cannot be told.
+// What lies directly under `root` and has something in it that any program of yours has open or loaded, each ended by a zero. -1 if that cannot be told.
 int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
     int n = proc_listpids(PROC_UID_ONLY, getuid(), NULL, 0); if (n <= 0) return -1;
     n += 256 * (int)sizeof(pid_t); pid_t *p = malloc((size_t)n); if (!p) return -1;
@@ -290,6 +290,13 @@ int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
     for (int i = 0; ok && i < n / (int)sizeof *p; i++) {
         if (p[i] <= 0) continue;
         struct proc_vnodepathinfo v; if (proc_pidinfo(p[i], PROC_PIDVNODEPATHINFO, 0, &v, sizeof v) == (int)sizeof v) ok = bt_note(v.pvi_cdir.vip_path, root, rn, out, cap, &at);
+        // A loaded library or mapped file is in use although nobody holds it open.
+        struct proc_regionwithpathinfo g; uint64_t from = 0;
+        while (ok && proc_pidinfo(p[i], PROC_PIDREGIONPATHINFO, from, &g, sizeof g) == (int)sizeof g) {
+            if (g.prp_vip.vip_path[0]) ok = bt_note(g.prp_vip.vip_path, root, rn, out, cap, &at);
+            uint64_t next = g.prp_prinfo.pri_address + g.prp_prinfo.pri_size; if (next <= from) break;
+            from = next;
+        }
         int m = proc_pidinfo(p[i], PROC_PIDLISTFDS, 0, NULL, 0); if (m <= 0) continue;
         m += 32 * (int)sizeof(struct proc_fdinfo); struct proc_fdinfo *f = malloc((size_t)m); if (!f) { ok = 0; break; }
         m = proc_pidinfo(p[i], PROC_PIDLISTFDS, 0, f, m);

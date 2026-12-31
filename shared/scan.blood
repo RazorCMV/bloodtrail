@@ -94,7 +94,7 @@ pub fn sample(mut s: State) -> Snapshot needs { bloodtrail.sys.Sys } {
             s.names.insert(path.clone(), fresh.clone())
             fresh
         }
-        apps[i].name = move n
+        apps[i].name = if bloodtrail.model.only_extension(apps[i]) { "$n (extension)" } else { move n }
     }
     apps.sort_by { a, b => b.mem.cmp(a.mem) }
     let owned: Set<u32> = Set.new()

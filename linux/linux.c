@@ -374,7 +374,7 @@ int32_t bt_kill(uint32_t pid, uint64_t born) {
     close(h); return out;
 }
 
-// Files and folders under `root` that any program of yours has open, each ended by a zero. -1 if that cannot be told.
+// What lies directly under `root` and has something in it that any program of yours has open or loaded, each ended by a zero. -1 if that cannot be told.
 int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
     DIR *d = opendir("/proc"); if (!d) return -1;
     struct dirent *e; size_t at = 0; int ok = 1; char l[PATH_MAX];
@@ -382,6 +382,17 @@ int64_t bt_held(const uint8_t *root, size_t rn, uint8_t *out, size_t cap) {
         uint32_t pid = pid_of(e->d_name); if (!pid) continue;
         char p[64]; snprintf(p, sizeof p, "/proc/%u/cwd", pid); ssize_t r = readlink(p, l, sizeof l - 1);
         if (r > 0) { l[r] = 0; ok = bt_note(l, root, rn, out, cap, &at); }
+        // A loaded library or mapped file is in use although nobody holds it open.
+        snprintf(p, sizeof p, "/proc/%u/maps", pid); FILE *m = fopen(p, "re");
+        if (m) {
+            char *line = NULL; size_t room = 0; ssize_t k;
+            while (ok && (k = getline(&line, &room, m)) > 0) {
+                char *f = strchr(line, '/'); if (!f) continue;
+                if (line[k - 1] == '\n') line[k - 1] = 0;
+                ok = bt_note(f, root, rn, out, cap, &at);
+            }
+            free(line); fclose(m);
+        }
         snprintf(p, sizeof p, "/proc/%u/fd", pid); DIR *q = opendir(p); if (!q) continue;
         struct dirent *g;
         while (ok && (g = readdir(q))) { r = readlinkat(dirfd(q), g->d_name, l, sizeof l - 1); if (r > 0) { l[r] = 0; ok = bt_note(l, root, rn, out, cap, &at); } }

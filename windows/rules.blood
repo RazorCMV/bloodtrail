@@ -2,6 +2,9 @@
 namespace bloodtrail.model
 
 /// One app is one program file, whatever its version folder.
+/// Only Macs run a part of an app without the app.
+pub fn only_extension(_a: App) -> bool { false }
+
 pub fn app_key(path: str) -> str { norm(path) }
 
 /// Reads the SYSTEM_PROCESS_INFORMATION list. Stops at the first entry that does not fit.

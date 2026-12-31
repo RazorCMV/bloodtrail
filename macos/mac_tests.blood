@@ -30,6 +30,21 @@ test "helpers join their app and macOS stays apart" {
     assert a[2].name == "Terminal" && a[2].procs == 3
 }
 
+test "an extension without its app is not the app" {
+    let ps: Vec<Proc> = [
+        p(1, 0, "/sbin/launchd"),
+        p(20, 1, "/System/Applications/Messages.app/Contents/Extensions/MessagesActionExtension.appex/Contents/MacOS/MessagesActionExtension"),
+        p(30, 1, "/System/Applications/Books.app/Contents/PlugIns/BooksThumbnail.appex/Contents/MacOS/BooksThumbnail"),
+        p(31, 1, "/System/Applications/Books.app/Contents/MacOS/Books"),
+        p(40, 1, "/Applications/A.app/Contents/MacOS/A"),
+    ]
+    let a = group(ps, "/system/", Map.new())
+    assert a.len() == 3 && a[0].name == "Messages" && a[1].name == "Books" && a[1].procs == 2
+    assert only_extension(a[0]) && !only_extension(a[1]) && !only_extension(a[2])
+    guard(mut a, ps, 40)
+    assert a[0].guard.contains("extension") && a[1].guard.is_empty()
+}
+
 test "connections skip this mac" {
     let b = Vec.filled<u8>(80, 0)
     let four: [u8; 8] = [4, 0, 1, 187, 8, 8, 4, 4]

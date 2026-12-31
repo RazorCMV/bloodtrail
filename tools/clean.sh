@@ -34,9 +34,14 @@ go=(); stay=(); f() { mkdir -p "$(dirname "$1")"; head -c 9000 /dev/zero > "$1";
 new() { if [ $mac ]; then touch -t "$(date -v+${2}d +%Y%m%d%H%M)" "$1"; else touch -d "+$2 days" "$1"; fi; }
 W="$H/Documents"; s "$W/thesis.docx"; s "$W/photos/cat.jpg"; s "$W/keep.bin"; s "$W/trap/x.txt"
 g "$T/old.tmp"; g "$T/oldset/a.txt"; g "$T/oldset/in/b.txt"; g "$T/Old ю set.txt"; U="$T"; [ $mac ] || U="$X/tmp"; ln "$W/keep.bin" "$U/hard.tmp" || bad=1; go+=("$T/hard.tmp")
-s "$T/new.tmp"; new "$T/new.tmp" 25; s "$T/mixed/old.txt"; s "$T/mixed/new.txt"; new "$T/mixed/new.txt" 29; s "$T/withlink/old.txt"; ln -s "$W" "$T/withlink/docs"; ln -s "$W" "$T/doclink"
+s "$T/new.tmp"; new "$T/new.tmp" 25; s "$T/read.txt"; if [ $mac ]; then touch -a -t "$(date -v+25d +%Y%m%d%H%M)" "$T/read.txt"; else touch -a -d "+25 days" "$T/read.txt"; fi; s "$T/mixed/old.txt"; s "$T/mixed/new.txt"; new "$T/mixed/new.txt" 29; s "$T/withlink/old.txt"; ln -s "$W" "$T/withlink/docs"; ln -s "$W" "$T/doclink"
 s "$T/open/held.txt"; s "$T/open/other.txt"; s "$T/cwd/other.txt"; s "$T/purse/wallet.dat"; s "$T/purse/old.txt"; s "$T/.hidden/old.txt"; s "$T/changed.tmp"; f "$T/turned/x.txt"; mkdir -p "$T/pipe"; mkfifo "$T/pipe/p"; s "$T/pipe/old.txt"
 [ $mac ] && s "$T/com.apple.thing/old.txt" || s "$T/systemd-private-x/old.txt"
+# A folder goes whole or stays whole, whatever keeps one part of it.
+s "$T/grew/old1"; s "$T/grew/old2"; mkdir -p "$T/grew/empty"; s "$T/ro/top"; s "$T/ro/sub/y"; chmod 555 "$T/ro/sub"; mkdir -p "$T/hollow/a" "$T/hollow/b"; g "$T/whole/a"; mkdir -p "$T/whole/empty"
+s "$T/lib/data"; s "$T/locked/x"; s "$T/locked/y"; if [ $mac ]; then chflags uchg "$T/locked/y"; s "$T/acl/x"; s "$T/acl/y"; chmod +a "everyone deny delete" "$T/acl/y"; else sudo chattr +i "$T/locked/y" || bad=1; fi
+printf 'int x;\n' > "$X/l.c"; cc -shared -fPIC -o "$T/lib/l.so" "$X/l.c"; stay+=("$T/lib/l.so")
+printf '#include <dlfcn.h>\n#include <unistd.h>\nint main(int n, char **a) { if (!dlopen(a[1], RTLD_NOW)) return 1; sleep(90); }\n' > "$X/load.c"; cc -o "$X/bin/load" "$X/load.c" $([ $mac ] || echo -ldl); "$X/bin/load" "$T/lib/l.so" & o=$!
 if [ ! $mac ]; then f "$T/roots.txt"; sudo chown root "$T/roots.txt"; stay+=("$T/roots.txt"); fi
 g "$G/Default/Cache/Cache_Data/f_01"; g "$G/Default/Code Cache/js/x_0"; g "$GS/Default/GPUCache/data_1"; g "$GS/ShaderCache/data_0"; ln -s "$W" "$G/Default/Cache/deeper"
 s "$GS/Default/Cookies"; s "$GS/Default/History"; s "$GS/Default/Login Data"; s "$GS/Local State"; s "$G/Profile 1/Cache/Cookies"; s "$G/Profile 1/Cache/f_02"; mkdir -p "$G/Profile 2"; ln -s "$W" "$G/Profile 2/Cache"
@@ -51,9 +56,12 @@ all > "$X/a"; run "$T" "$X/go" > "$X/said" & p=$!; for i in $(seq 100); do grep 
 ok "looking deletes nothing" "$(diff "$X/a" "$X/b")" ""; ok "a program that is open keeps its cache" "$(grep -c 'note.*Vivaldi.*open' "$X/said")" 1
 # Between the look and the yes: one file is written to, one folder becomes a link, one file is new.
 echo x >> "$T/changed.tmp"; new "$T/changed.tmp" 30; rm -r "$T/turned"; ln -s "$W/trap" "$T/turned"; s "$G/Default/Cache/Cache_Data/f_new"
+s "$T/grew/NEW"; new "$T/grew/NEW" 30; f "$T/hollow/b/NEW"; new "$T/hollow/b/NEW" 30; stay+=("$T/hollow/b/NEW")
 all > "$X/b"; mkdir "$X/go"; wait $p; all > "$X/c"
 comm -23 "$X/b" "$X/c" > "$X/gone"; printf '%s\n' "${go[@]}" | sort > "$X/want"; ok "exactly the expected files are gone ($(wc -l < "$X/gone" | tr -d ' ') of $(wc -l < "$X/b" | tr -d ' '))" "$(diff "$X/gone" "$X/want")" ""
 lost=; for q in "${stay[@]}"; do [ -e "$q" ] || lost="$lost $q"; done; ok "every trap is still there (${#stay[@]})" "$lost" ""
 grep '^would' "$X/said" | cut -f3 | sort > "$X/would"; ok "the list shown is the list deleted" "$(comm -23 "$X/gone" "$X/would")" ""
-ok "an emptied old folder is removed" "$(ls -d "$T/oldset" 2>/dev/null)" ""; ok "cache folders themselves stay" "$(ls -d "$G/Default/Cache/Cache_Data")" "$G/Default/Cache/Cache_Data"
-grep -E '^(done|note)' "$X/said"; kill $v $h $w; exit $bad
+ok "an emptied old folder is removed" "$(ls -d "$T/oldset" "$T/whole" 2>/dev/null)" ""; ok "empty folders of one that stays, stay" "$(ls -d "$T/grew/empty" "$T/hollow/a" | wc -l | tr -d ' ')" 2; ok "the library was loaded all along" "$(kill -0 $o && echo yes)" yes; ok "cache folders themselves stay" "$(ls -d "$G/Default/Cache/Cache_Data")" "$G/Default/Cache/Cache_Data"
+grep -E '^(done|note)' "$X/said"; kill $v $h $w $o
+if [ $mac ]; then chflags nouchg "$T/locked/y"; chmod -N "$T/acl/y"; else sudo chattr -i "$T/locked/y"; fi; chmod 755 "$T/ro/sub"
+echo "a look at $(ps -e | wc -l | tr -d ' ') processes:"; time run "$T" look > /dev/null; exit $bad

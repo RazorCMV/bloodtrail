@@ -23,7 +23,7 @@ pub extern service Sys {
     fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32, mut twin: u64, mut id: u64, mut age: u64) -> u64 = "bt_dir_next"
     fn real(p: [u8], mut out: [u8]) -> u64 = "bt_real"
     fn wipe(root: [u8], p: [u8], id: u64, age: u64, really: i32, mut room: u64) -> i32 = "bt_wipe"
-    fn unfold(root: [u8], p: [u8]) -> i32 = "bt_unfold"
+    fn unfold(root: [u8], p: [u8], really: i32) -> i32 = "bt_unfold"
     fn held(root: [u8], mut out: [u8]) -> i64 = "bt_held"
     fn dir_close(d: u64) = "bt_dir_close"
     fn agent(p: [u8], mut out: [u8], mut flags: u32) -> u64 = "bt_agent"
@@ -187,7 +187,7 @@ pub fn is_program(name: str, owner: str) -> bool {
 }
 pub fn starts(path: str, with: str) -> bool { path.starts_with(with) }
 
-/// What programs hold open under a folder. `.None` if that cannot be told.
+/// What lies directly in a folder and has something in it that a program has open or loaded. `.None` if that cannot be told.
 pub fn held(root: str) -> Option<Vec<str>> needs { Sys } {
     let b = Vec.filled<u8>(1048576, 0)
     let n = Sys.held(root, mut b)
@@ -218,8 +218,8 @@ pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64
     .Some(room)
 }
 
-/// Removes one folder if it is empty.
-pub fn unfold(root: str, path: str) -> bool needs { Sys } { Sys.unfold(root, path) != 0 }
+/// Removes one folder if it is empty. Without `really` it only makes sure that it could.
+pub fn unfold(root: str, path: str, really: bool) -> bool needs { Sys } { Sys.unfold(root, path, if really { 1 } else { 0 }) != 0 }
 
 pub fn exists(path: str) -> bool needs { Sys } { Sys.exists(path) != 0 }
 
