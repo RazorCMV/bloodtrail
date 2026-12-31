@@ -18,11 +18,12 @@ ok "the window is asked" "$("$T" close $x)" 1,0; sleep 1; ok "and closes" "$(ali
 ok "a quiet program is stopped" "$("$T" force $q)" 1,0; ok "and is gone" "$(alive $q)" no
 ok "one that ignores the request too" "$("$T" force $s)" 1,0; sleep 0.3; ok "and is gone" "$(alive $s)" no
 echo "== microphone and camera"
-pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-source source_name=mic >/dev/null; pactl load-module module-null-sink sink_name=out >/dev/null; sudo mknod -m 666 /dev/video0 c 1 3
-m=$(own parecord -d mic /dev/null); o=$(own parecord -d out.monitor /dev/null); cp /usr/bin/sleep "$H/cammy"; c=$(own bash -c "exec '$H/cammy' 300 3</dev/video0"); c=$(pgrep -f "^$H/cammy"); sleep 2
+pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-source source_name=mic >/dev/null; pactl load-module module-null-sink sink_name=out >/dev/null; sudo mknod -m 666 /dev/video10 c 1 3
+m=$(own parecord -d mic /dev/null); o=$(own parecord -d out.monitor /dev/null); cp /usr/bin/sleep "$H/cammy"; c=$(own bash -c "exec '$H/cammy' 300 3</dev/video10"); c=$(pgrep -f "^$H/cammy"); sleep 2
 pactl list source-outputs | grep -E '^Source|Source:|process.id'
 # Both recorders are one program, so the second is looked at after the first has stopped.
 ok "a microphone in use" "$("$T" devices $m)" "IN USE NOW,unknown"; ok "a camera in use" "$("$T" devices $c)" "unknown,IN USE NOW"
+ok "and without any connection" "$(sudo unshare -n sudo -u "$(id -un)" "$T" devices $c | cut -d, -f2)" "IN USE NOW"
 kill $m; sleep 1; ok "recording the speakers is not a microphone" "$("$T" devices $o)" "unknown,unknown"; kill $o $c
 echo "== work of 100 readings, $(ls -d /proc/[0-9]* | wc -l) processes"; time "$T" samples "$(printf "%0100d" 0)"
 echo "== startup files"

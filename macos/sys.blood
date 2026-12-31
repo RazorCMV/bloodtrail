@@ -20,9 +20,9 @@ pub extern service Sys {
     fn temp(mut out: [u8]) -> u64 = "bt_temp"
     fn exists(p: [u8]) -> i32 = "bt_exists"
     fn dir_open(p: [u8]) -> u64 = "bt_dir_open"
-    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32, mut twin: u64, mut id: u64, mut age: u64) -> u64 = "bt_dir_next"
+    fn dir_next(d: u64, mut out: [u8], mut size: u64, mut kind: u32, mut twin: u64, mut id: u64, mut stamp: u64, mut age: u64) -> u64 = "bt_dir_next"
     fn real(p: [u8], mut out: [u8]) -> u64 = "bt_real"
-    fn wipe(root: [u8], p: [u8], id: u64, age: u64, really: i32, mut room: u64) -> i32 = "bt_wipe"
+    fn wipe(root: [u8], p: [u8], id: u64, stamp: u64, age: u64, really: i32, mut room: u64) -> i32 = "bt_wipe"
     fn unfold(root: [u8], p: [u8], really: i32) -> i32 = "bt_unfold"
     fn held(root: [u8], mut out: [u8]) -> i64 = "bt_held"
     fn dir_close(d: u64) = "bt_dir_close"
@@ -150,7 +150,7 @@ pub fn connections(list: Option<Vec<bloodtrail.model.Proc>>) -> (Vec<bloodtrail.
     (move out, complete)
 }
 
-pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub age: u64 = 0 }
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub stamp: u64 = 0, pub age: u64 = 0 }
 
 /// One folder listing, names and sizes only. `twin` is the same for every name of one file, and 0 if it has only one. `.None` if macOS refused.
 pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
@@ -163,13 +163,14 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
         let kind: u32 = 0
         let twin: u64 = 0
         let id: u64 = 0
+        let stamp: u64 = 0
         let age: u64 = 0
-        let n = Sys.dir_next(d, mut buf, mut size, mut kind, mut twin, mut id, mut age)
+        let n = Sys.dir_next(d, mut buf, mut size, mut kind, mut twin, mut id, mut stamp, mut age)
         if n == 0 { break }
         let name = text(buf, n)
         // A name that is not text cannot be opened by name, so it is not followed.
         let link = kind == 2 || name.is_empty()
-        out.push(Entry { name: move name, dir: kind == 1, link, size, twin, id, age })
+        out.push(Entry { name: move name, dir: kind == 1, link, size, twin, id, stamp, age })
     }
     Sys.dir_close(d)
     .Some(move out)
@@ -210,11 +211,14 @@ pub fn real(path: str) -> Option<str> needs { Sys } {
     .Some(text(b, n))
 }
 
-/// Deletes one file of the list, for good, if it is still the same file and at least `age` seconds old.
+/// The true address of a folder you trust to be where the system says, even if it is a link.
+pub fn truth(path: str) -> Option<str> needs { Sys } { real("$path/.") }
+
+/// Deletes one file of the list, for good, if it is still the same file, unchanged since `stamp`, and at least `age` seconds old.
 /// Without `really` it only makes sure that it could. How much room that made, `.None` if it stays.
-pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
+pub fn wipe(root: str, path: str, id: u64, stamp: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
     let room: u64 = 0
-    if Sys.wipe(root, path, id, age, if really { 1 } else { 0 }, mut room) == 0 { return .None }
+    if Sys.wipe(root, path, id, stamp, age, if really { 1 } else { 0 }, mut room) == 0 { return .None }
     .Some(room)
 }
 
@@ -262,7 +266,7 @@ pub fn stop(pid: u32, born: u64) -> Option<bool> needs { Sys } {
     match Sys.kill(pid, born) { 1 => .Some(true), 0 => .Some(false), _ => .None }
 }
 
-/// The label of one launch agent, and flags: 1 starts at sign in, 2 switched off in its file, 4 on a schedule, 8 when something changes.
+/// The label of one launch agent, and flags: 1 starts at sign in, 2 switched off in its file, 4 on a schedule, 8 when something changes, 16 not for the desktop session.
 pub fn agent(path: str) -> Option<(str, u32)> needs { Sys } {
     let b = Vec.filled<u8>(1024, 0)
     let f: u32 = 0

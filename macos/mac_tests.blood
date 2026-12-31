@@ -68,6 +68,7 @@ test "launchctl answers in both of its styles" {
 test "agents that wait to be asked are left out" {
     assert bloodtrail.startup.when(1) == .Some("") && bloodtrail.startup.when(5) == .Some("") && bloodtrail.startup.when(6) == .Some("scheduled")
     assert bloodtrail.startup.when(8) == .Some("watching") && bloodtrail.startup.when(0) == .None && bloodtrail.startup.when(2) == .None
+    assert bloodtrail.startup.when(17) == .None && bloodtrail.startup.when(20) == .None
 }
 
 test "agents are shown without the company part" {

@@ -24,8 +24,8 @@ pub struct Spot {
     pub stop: bool = false
 }
 
-/// `path` is under the folder of its spot. `id` is the number the disk gives the file.
-pub struct File { pub spot: u64, pub path: str, pub size: u64, pub id: u64 }
+/// `path` is under the folder of its spot. `id` is the number the disk gives the file, and `stamp` changes when the file does.
+pub struct File { pub spot: u64, pub path: str, pub size: u64, pub id: u64, pub stamp: u64 = 0 }
 
 pub struct Job {
     pub phase: Phase = .Idle
@@ -56,6 +56,8 @@ pub struct Job {
     /// The folders of `dirs` again, to find one by its address.
     folders: Set<str> = Set.new()
     tried: Set<str> = Set.new()
+    /// Caches looked at once more, right before their first file goes.
+    entered: Set<u64> = Set.new()
 }
 
 /// Names that hold passwords, history or money. They have no place in a cache, so finding one
@@ -81,6 +83,13 @@ pub fn game(procs: Vec<bloodtrail.model.Proc>) -> bool {
     false
 }
 
+/// Everything that runs, with its program file where the system tells it.
+fn programs() -> Option<Vec<bloodtrail.model.Proc>> needs { bloodtrail.sys.Sys } {
+    let .Some(ps) = bloodtrail.sys.snapshot() else { return .None }
+    for i in 0..ps.len() { if ps[i].path.is_none() && ps[i].pid > 4 { ps[i].path = bloodtrail.sys.process_path(ps[i].pid) } }
+    .Some(move ps)
+}
+
 /// Why this spot must be left alone right now. Empty if nothing speaks against it.
 fn trouble(t: Spot, procs: Vec<bloodtrail.model.Proc>) -> str {
     if running(t.owners, procs) { return "${t.label}: its program is open, close it first" }
@@ -96,7 +105,7 @@ pub fn can(items: Vec<bloodtrail.junk.Item>, kind: str) -> bool {
 
 pub fn start(items: Vec<bloodtrail.junk.Item>, kind: str) -> Job needs { bloodtrail.sys.Sys } {
     let j = Job { phase: .Look, kind: kind.clone() }
-    let .Some(procs) = bloodtrail.sys.snapshot() else {
+    let .Some(procs) = programs() else {
         j.notes.push("Cannot see what is running, so nothing is cleaned.")
         return j
     }
@@ -106,7 +115,7 @@ pub fn start(items: Vec<bloodtrail.junk.Item>, kind: str) -> Job needs { bloodtr
         if way == .Never { j.notes.push("${it.label}: not cleaned by BLOOD TRAIL"); continue }
         // The true address decides, not the one the system's settings claim.
         let root = bloodtrail.sys.real(it.path) ?? ""
-        if root.is_empty() || !bloodtrail.junk.fits(it, root) { j.notes.push("${it.label}: an unusual place, left alone"); continue }
+        if root.is_empty() || !bloodtrail.junk.fits(it, root) || (way == .Whole && !bloodtrail.junk.in_place(it, root)) { j.notes.push("${it.label}: an unusual place, left alone"); continue }
         let t = Spot { label: it.label.clone(), root: move root, way, owners: bloodtrail.junk.owners(it), games: bloodtrail.junk.games(it) }
         let why = trouble(t, procs)
         if why.is_empty() { j.spots.push(move t) } else { j.notes.push(move why) }
@@ -140,19 +149,19 @@ fn open_spot(mut j: Job) needs { bloodtrail.sys.Sys } {
     let k = j.at - 1
     if j.spots[k].way == .Whole { j.unit = true; j.bad = false; j.todo = [""]; return }
     if !hold(mut j, k) { j.notes.push("${j.spots[k].label}: cannot see which files are in use"); return }
-    if bloodtrail.sys.list(j.spots[k].root) is .Some(es) { for e in es { j.units.push(bloodtrail.sys.Entry { name: e.name.clone(), dir: e.dir, link: e.link, size: e.size, twin: e.twin, id: e.id, age: e.age }) } }
+    if bloodtrail.sys.list(j.spots[k].root) is .Some(es) { for e in es { j.units.push(bloodtrail.sys.Entry { name: e.name.clone(), dir: e.dir, link: e.link, size: e.size, twin: e.twin, id: e.id, stamp: e.stamp, age: e.age }) } }
 }
 
 /// Notes what programs hold open under this spot. False if the system will not say.
 fn hold(mut j: Job, k: u64) -> bool needs { bloodtrail.sys.Sys } {
     let root = j.spots[k].root.clone()
     let .Some(open) = bloodtrail.sys.held(root) else { return false }
-    let .Some(procs) = bloodtrail.sys.snapshot() else { return false }
+    let .Some(procs) = programs() else { return false }
     for p in procs { if p.path is .Some(f) { open.push(f.clone()) } }
     let start = "$root${bloodtrail.sys.SLASH}"
     for f in open {
         if !bloodtrail.sys.starts(f, start) { continue }
-        // The whole thing in the temp folder stays, not only the open file.
+        // The whole thing directly in the folder stays, not only the open file.
         let rest = f[start.len()..f.len()].clone()
         let end = rest.find(bloodtrail.sys.SLASH) catch { NotFound => rest.len() }
         let _ = j.held.insert(held_key(k, rest[0..end].clone()))
@@ -176,7 +185,7 @@ fn consider(mut j: Job, e: bloodtrail.sys.Entry, dir: str, old: bool) {
     if e.dir {
         j.unit_dirs.push(path.clone())
         j.todo.push(move path)
-    } else { j.unit_files.push(File { spot: j.at - 1, path: move path, size: e.size, id: e.id }) }
+    } else { j.unit_files.push(File { spot: j.at - 1, path: move path, size: e.size, id: e.id, stamp: e.stamp }) }
 }
 
 fn close_unit(mut j: Job) {
@@ -186,7 +195,7 @@ fn close_unit(mut j: Job) {
     } else {
         for f in j.unit_files {
             if j.ids.insert(f.id) || f.id == 0 { j.bytes += f.size }
-            j.files.push(File { spot: f.spot, path: f.path.clone(), size: f.size, id: f.id })
+            j.files.push(File { spot: f.spot, path: f.path.clone(), size: f.size, id: f.id, stamp: f.stamp })
         }
         if old { for d in j.unit_dirs { j.dirs.push((j.at - 1, d.clone())); let _ = j.folders.insert("${j.at - 1}|$d") } }
     }
@@ -212,7 +221,7 @@ pub fn full(j: Job, f: File) -> str { under(j.spots[f.spot].root, f.path) }
 
 /// Looks again at what is running. A program that was opened meanwhile keeps its files.
 pub fn recheck(mut j: Job) needs { bloodtrail.sys.Sys } {
-    let seen = bloodtrail.sys.snapshot()
+    let seen = programs()
     for i in 0..j.spots.len() {
         if seen is .Some(procs) { if !trouble(j.spots[i], procs).is_empty() { j.spots[i].stop = true } } else { j.spots[i].stop = true }
     }
@@ -226,7 +235,27 @@ pub fn begin(mut j: Job) needs { bloodtrail.sys.Sys } {
     j.phase = .Work
 }
 
-/// The first part of an address: the thing in the temp folder it belongs to.
+/// Before the first file of a cache goes: what is open in it, and whether something came that has no place there.
+fn enter(mut j: Job, k: u64) needs { bloodtrail.sys.Sys } {
+    if j.spots[k].way != .Whole || j.spots[k].stop || !j.entered.insert(k) { return }
+    if !hold(mut j, k) || holds_precious(j.spots[k].root) { j.spots[k].stop = true }
+}
+
+fn holds_precious(root: str) -> bool needs { bloodtrail.sys.Sys } {
+    let todo: Vec<str> = [root.clone()]
+    while !todo.is_empty() {
+        let dir = todo.pop() catch { NotFound => { break } }
+        let .Some(es) = bloodtrail.sys.list(dir) else { continue }
+        for e in es {
+            if e.link { continue }
+            if precious(e.name) { return true }
+            if e.dir { todo.push("$dir${bloodtrail.sys.SLASH}${e.name}") }
+        }
+    }
+    false
+}
+
+/// The first part of an address: the thing directly in the folder it belongs to.
 fn first(path: str) -> str {
     let end = path.find(bloodtrail.sys.SLASH) catch { NotFound => path.len() }
     path[0..end].clone()
@@ -248,7 +277,7 @@ fn as_listed(j: Job, spot: u64, top: str, from: u64) -> bool needs { bloodtrail.
     let files: Set<str> = Set.new()
     let i = from
     while i < j.files.len() && j.files[i].spot == spot && first(j.files[i].path) == top {
-        if bloodtrail.sys.wipe(root, j.files[i].path, j.files[i].id, DAYS * 86400, false).is_none() { return false }
+        if bloodtrail.sys.wipe(root, j.files[i].path, j.files[i].id, j.files[i].stamp, DAYS * 86400, false).is_none() { return false }
         let _ = files.insert(j.files[i].path.clone())
         i += 1
     }
@@ -288,10 +317,12 @@ pub fn wipe(mut j: Job, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
         j.next += 1
         let spot = j.files[k].spot
         let old = j.spots[spot].way == .Old
+        enter(mut j, spot)
         if j.spots[spot].stop { j.left += 1; continue }
         let top = first(j.files[k].path)
+        if !old && j.held.contains(held_key(spot, top)) { j.left += 1; continue }
         if old && !may_go(mut j, spot, top, k) { j.left += 1; continue }
-        if bloodtrail.sys.wipe(j.spots[spot].root, j.files[k].path, j.files[k].id, if old { DAYS * 86400 } else { 0 }, true) is .Some(b) { j.gone += 1; j.freed += b } else {
+        if bloodtrail.sys.wipe(j.spots[spot].root, j.files[k].path, j.files[k].id, j.files[k].stamp, if old { DAYS * 86400 } else { 0 }, true) is .Some(b) { j.gone += 1; j.freed += b } else {
             j.left += 1
             // Something changed at the last moment: nothing more of it goes.
             if old { let _ = j.held.insert(held_key(spot, top)) }

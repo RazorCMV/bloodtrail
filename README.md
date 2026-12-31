@@ -53,10 +53,10 @@ Deleted files are gone for good; they don't go to the recycle bin. So the rules 
 | Shader caches (Windows) | Everything, only while no game is running. Games may stutter at first while they rebuild it. |
 | Recycle bin, Windows temp folder, developer caches | Shown, never cleaned. |
 
-- Links are never followed, so a link to your documents is left alone.
+- Links are never followed, so a link to your documents is left alone. A cache that lies behind a link anywhere below your home folder is left alone too.
 - A folder must be where such a folder belongs. If your temp setting points at your documents, it is refused.
 - If a folder holds something that looks like cookies, passwords, history or a wallet, the whole folder stays.
-- Right before a file goes, it must still be the same file as in the list. Files that are open or have changed stay.
+- Right before a file goes, it must still be the same file as in the list. Files that are open or have changed stay. A cache in which a name such as `Cookies` turns up is left alone as a whole.
 
 `windows/tools/clean.ps1` and `tools/clean.sh` check this in a made-up home folder full of traps.
 
@@ -93,7 +93,7 @@ The Mac figures come from GitHub's test machines, which have no Retina screen. O
 
 - Only TCP connections are counted, not UDP. That leaves out QUIC, which browsers use a lot.
 - Windows: services and scheduled tasks are not listed. Startup items for all users are shown, but switching them needs admin rights, so it can't.
-- Mac: servers are shown only for your own programs. Login items from System Settings are not listed. The microphone shows only "in use now", from macOS 14.2, and camera use is unknown.
+- Mac: servers are shown only for your own programs. Login items from System Settings, and agents that run only at the login screen, are not listed. The microphone shows only "in use now", from macOS 14.2, and camera use is unknown.
 - Mac: startup items that run on a schedule or watch a folder are listed and marked. Those that only wait to be asked are not.
 - Mac: the Trash may show as unknown, because macOS protects it.
 - Linux: the owner of a connection is known only for your own programs. Microphone and camera show only "in use now", and the microphone needs `pactl`, which most desktops have.

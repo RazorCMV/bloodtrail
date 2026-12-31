@@ -9,6 +9,7 @@ f "$H/elsewhere"; ln -s "$H/elsewhere" "$C/Yarn"
 agent() { printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>test.bt.%s</string><key>ProgramArguments</key><array><string>/usr/bin/true</string></array>%s</dict></plist>' "$1" "$2" > "$A/test.bt.$1.plist"; }
 agent login '<key>RunAtLoad</key><true/>'; agent every '<key>StartInterval</key><integer>60</integer>'; agent daily '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer></dict>'
 agent watch '<key>WatchPaths</key><array><string>/tmp/none</string></array>'; agent path '<key>KeepAlive</key><dict><key>PathState</key><dict><key>/tmp/none</key><true/></dict></dict>'; agent asked ''
+only() { agent "$1" "<key>RunAtLoad</key><true/><key>LimitLoadToSessionType</key>$2"; }; only desk '<string>Aqua</string>'; only door '<string>LoginWindow</string>'; only back '<string>Background</string>'; only both '<array><string>LoginWindow</string><string>Aqua</string></array>'
 CFFIXED_USER_HOME="$H" "$B" --tsv > "$H/out"
 ok() { if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  BAD  $1: got '$2', wanted '$3'"; bad=1; fi; }
 # macOS calls the same place /var and /private/var.
@@ -19,6 +20,20 @@ for p in "$C/Google/Chrome/Guest Profile/Cache" "$C/zen/Profiles/x.default/cache
 ok "a folder that is a link is left out" "$(kb "$C/Yarn")" ""
 ok "agent at sign in" "$(when login)" "on,"; ok "agent every minute" "$(when every)" "on,scheduled"; ok "agent every day" "$(when daily)" "on,scheduled"
 ok "agent watching a folder" "$(when watch)" "on,watching"; ok "agent waiting for a path" "$(when path)" "on,watching"; ok "agent that waits to be asked" "$(when asked)" ""
+ok "agent for the desktop" "$(when desk)" "on,"; ok "agent for the desktop too" "$(when both)" "on,"; ok "agent for the login screen only" "$(when door)" ""; ok "agent for no desktop" "$(when back)" ""
+# A connection to this Mac's own link-local address: the number of the interface is not part of it.
+cat > "$H/six.py" <<'P'
+import socket, subprocess, sys, time
+out = subprocess.run(['ifconfig'], capture_output=True, text=True).stdout
+for a in [w.split()[1] for w in out.splitlines() if w.strip().startswith('inet6 fe80') and '%lo0' not in w]:
+    try:
+        to = socket.getaddrinfo(a, 0, socket.AF_INET6, socket.SOCK_STREAM)[0][4]; l = socket.socket(socket.AF_INET6); l.bind(to); l.listen(); c = socket.create_connection((a, l.getsockname()[1]), 3); s = l.accept()
+    except OSError: continue
+    print(a.split('%')[0], l.getsockname()[1], flush=True); time.sleep(20); sys.exit()
+print('none 0', flush=True)
+P
+python3 "$H/six.py" > "$H/six" & k=$!; sleep 3; read -r six port < "$H/six"
+if [ "$six" = none ]; then echo "  --   no link-local address here to connect to"; else "$B" --tsv > "$H/net"; ok "a link-local address is shown as it is" "$(grep -oiE 'fe80:[0-9a-f:]+' "$H/net" | sort -u | grep -cx "$six"),$(grep -ciE 'fe80:[0-9a-f]+::' "$H/net")" 1,0; fi; kill $k 2>/dev/null
 # An app of which only an extension runs, then the app itself as well.
 X="$H/Applications/Papers.app/Contents"; mkdir -p "$X/MacOS" "$X/PlugIns/Thumb.appex/Contents/MacOS"; printf '#include <unistd.h>\nint main(void) { sleep(60); }\n' > "$H/s.c"
 cc -o "$X/MacOS/Papers" "$H/s.c"; cp "$X/MacOS/Papers" "$X/PlugIns/Thumb.appex/Contents/MacOS/Thumb"

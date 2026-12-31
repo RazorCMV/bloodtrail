@@ -228,11 +228,11 @@ pub fn query_u64(h: u64, name: str) -> Option<u64> needs { Sys } {
     .Some(std.bytes.load_u64_le(data.view_of(), 0))
 }
 
-pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub age: u64 = 0 }
+pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, pub twin: u64 = 0, pub id: u64 = 0, pub stamp: u64 = 0, pub age: u64 = 0 }
 
 /// One folder listing, names and sizes only. The folder is opened for listing, a file never is.
 /// `twin` and `id` are the number the disk gives a file: every name of one file has the same. 0 if the disk has none.
-/// `age` is the time since it was made, read, written or changed in any way, whichever is latest, in seconds.
+/// `stamp` changes with every change to the file. `age` is the time since it was made, read, written or changed in any way, whichever is latest, in seconds.
 pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     let w = wide("\\\\?\\$dir")
     // List only, shared with everyone, must exist, a folder and not what a link points to.
@@ -256,7 +256,7 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
             let name = text_at(v, at + 104, std.bytes.load_u32_le(v, at + 60).to_u64())
             if name != "." && name != ".." {
                 let size = std.bytes.load_u64_le(v, at + 40)
-                out.push(Entry { name: move name, dir: attr & 16 != 0, link: attr & 1024 != 0, size, twin: std.bytes.load_u64_le(v, at + 96), id: std.bytes.load_u64_le(v, at + 96), age: age_of(time, latest(v, at)) })
+                out.push(Entry { name: move name, dir: attr & 16 != 0, link: attr & 1024 != 0, size, twin: std.bytes.load_u64_le(v, at + 96), id: std.bytes.load_u64_le(v, at + 96), stamp: stamp_of(std.bytes.load_u64_le(v, at + 24), std.bytes.load_u64_le(v, at + 32), size), age: age_of(time, latest(v, at)) })
             }
             let next = std.bytes.load_u32_le(v, at).to_u64()
             if next == 0 { break }
@@ -273,6 +273,9 @@ fn latest(v: [u8], at: u64) -> u64 {
     let read = if std.bytes.load_u32_le(v, at + 56) & 16 == 0 { std.bytes.load_u64_le(v, at + 16) } else { 0 }
     std.num.max(std.num.max(read, std.bytes.load_u64_le(v, at + 8)), std.num.max(std.bytes.load_u64_le(v, at + 24), std.bytes.load_u64_le(v, at + 32)))
 }
+
+/// Written, changed in any way, and size, in one number.
+fn stamp_of(written: u64, changed: u64, size: u64) -> u64 { std.num.max(written, changed) ^ size }
 
 /// Whole seconds. A time in the future or none at all counts as just now.
 fn age_of(time: u64, last: u64) -> u64 { if last == 0 || last >= time { 0 } else { (time - last) / 10000000 } }
@@ -295,9 +298,14 @@ fn where_is(h: u64) -> str needs { Sys } {
 }
 
 /// The true address of a folder that is not itself a link, on a disk of this PC.
-pub fn real(path: str) -> Option<str> needs { Sys } {
+pub fn real(path: str) -> Option<str> needs { Sys } { address(path, 0x02200000) }
+
+/// The true address of a folder you trust to be where Windows says, even if it is a link.
+pub fn truth(path: str) -> Option<str> needs { Sys } { address(path, 0x02000000) }
+
+fn address(path: str, flags: u32) -> Option<str> needs { Sys } {
     let w = wide("\\\\?\\$path")
-    let h = Sys.create_file(w, 0x80, 7, 0, 3, 0x02200000, 0)
+    let h = Sys.create_file(w, 0x80, 7, 0, 3, flags, 0)
     if h == BAD_HANDLE { return .None }
     let info = Vec.filled<u8>(52, 0)
     let ok = Sys.file_info(h, mut info) != 0
@@ -336,16 +344,21 @@ fn drop(h: u64) -> bool needs { Sys } {
     ok
 }
 
-/// Deletes one file of the list, for good, if it is still the same file and at least `age` seconds old.
+/// Deletes one file of the list, for good, if it is still the same file, unchanged since `stamp`, and at least `age` seconds old.
 /// Without `really` it only makes sure that it could.
 /// How much room that made, `.None` if it stays.
-pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
+pub fn wipe(root: str, path: str, id: u64, stamp: u64, age: u64, really: bool) -> Option<u64> needs { Sys } {
     let .Some(f) = seize(root, path, false) else { return .None }
     let v = f.1.view_of()
     let same = std.bytes.load_u32_le(v, 44).to_u64() << 32 | std.bytes.load_u32_le(v, 48).to_u64()
     let last = std.num.max(std.num.max(std.bytes.load_u64_le(v, 4), std.bytes.load_u64_le(v, 12)), std.bytes.load_u64_le(v, 20))
-    if id == 0 || same != id || age_of(now(), last) < age { let _ = Sys.close_handle(f.0); return .None }
     let size = std.bytes.load_u32_le(v, 32).to_u64() << 32 | std.bytes.load_u32_le(v, 36).to_u64()
+    // 0 is FileBasicInfo: the only one with the time of any change.
+    let basic = Vec.filled<u8>(40, 0)
+    let told = Sys.dir_info(f.0, 0, mut basic, 40) != 0
+    let b = basic.view_of()
+    let kept = told && stamp_of(std.bytes.load_u64_le(b, 16), std.bytes.load_u64_le(b, 24), size) == stamp
+    if id == 0 || same != id || !kept || age_of(now(), last) < age { let _ = Sys.close_handle(f.0); return .None }
     let others = std.bytes.load_u32_le(v, 40) > 1
     if !really {
         // Windows itself says whether it could go: not if a program has it loaded or it is read-only. The mark is taken back at once.

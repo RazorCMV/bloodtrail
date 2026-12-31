@@ -19,6 +19,16 @@ static uint64_t bt_age(const struct stat *s) {
     return last <= 0 || last >= now ? 0 : (uint64_t)(now - last);
 }
 
+// Changes whenever a file is written to, made longer or shorter, or given back an older date.
+static uint64_t bt_stamp(const struct stat *s) {
+#ifdef __APPLE__
+    const struct timespec t = s->st_ctimespec;
+#else
+    const struct timespec t = s->st_ctim;
+#endif
+    return ((uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec) ^ (uint64_t)s->st_size;
+}
+
 // The true address of a folder that is not itself a link.
 uint64_t bt_real(const uint8_t *p, size_t n, uint8_t *out, size_t cap) {
     char c[PATH_MAX], r[PATH_MAX]; struct stat s;
@@ -59,14 +69,14 @@ static int bt_may(int d, const char *last, const struct stat *s) {
 #endif
 }
 
-// Deletes one file if it is still the same plain file, yours, and at least `age` seconds old. 1 done, 0 it stays.
+// Deletes one file if it is still the same plain file, yours, unchanged since `stamp`, and at least `age` seconds old. 1 done, 0 it stays.
 // Without `really` it only makes sure that it could. `room` is how much space that makes.
-int32_t bt_wipe(const uint8_t *root, size_t rn, const uint8_t *path, size_t n, uint64_t id, uint64_t age, int32_t really, uint64_t *room) {
+int32_t bt_wipe(const uint8_t *root, size_t rn, const uint8_t *path, size_t n, uint64_t id, uint64_t stamp, uint64_t age, int32_t really, uint64_t *room) {
     char p[PATH_MAX], *last; struct stat s; dev_t dev; *room = 0;
     if (!cpath(path, n, p)) return 0;
     int d = bt_step_down(root, rn, p, &last, &dev); if (d < 0) return 0;
     int ok = fstatat(d, last, &s, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(s.st_mode) && s.st_uid == getuid() && s.st_dev == dev
-        && id != 0 && (uint64_t)s.st_ino == id && (age == 0 || bt_age(&s) >= age);
+        && id != 0 && (uint64_t)s.st_ino == id && bt_stamp(&s) == stamp && (age == 0 || bt_age(&s) >= age);
     if (ok) ok = really ? unlinkat(d, last, 0) == 0 : bt_may(d, last, &s);
     if (ok && s.st_nlink == 1) *room = (uint64_t)s.st_blocks * 512;
     close(d); return ok;

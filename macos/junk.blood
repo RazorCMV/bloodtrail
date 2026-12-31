@@ -168,6 +168,13 @@ pub fn fits(it: Item, real: str) -> bool {
     false
 }
 
+/// Whether the true address is the usual one in your home. A link anywhere on the way leads elsewhere.
+pub fn in_place(it: Item, real: str) -> bool needs { bloodtrail.sys.Sys } {
+    let home = bloodtrail.sys.home()
+    let .Some(top) = bloodtrail.sys.truth(home) else { return false }
+    !home.is_empty() && it.path.starts_with("$home/") && std.text.lower(real) == std.text.lower("$top${it.path[home.len()..it.path.len()]}")
+}
+
 /// Things in the temp folder that are never touched: hidden ones and the system's own.
 pub fn spared(name: str) -> bool { name.starts_with(".") || name.starts_with("com.apple.") }
 

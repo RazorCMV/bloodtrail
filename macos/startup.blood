@@ -18,6 +18,9 @@ pub struct Item {
 
 pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.place}|${it.value}|${it.name}" }
 
+/// The full label, for telling apart two of the same short name.
+pub fn Item.detail(it: bloodtrail.startup.Item) -> str { it.value.clone() }
+
 /// What `launchctl print-disabled` says about one label: `.Some(true)` is switched off, `.None` is not mentioned.
 pub fn is_off(said: str, label: str) -> Option<bool> {
     let want = "\"$label\" => "
@@ -37,6 +40,8 @@ pub fn short(label: str) -> str {
 
 /// What sets an agent off, from the flags of `bt_agent`. `.None` if it waits to be asked.
 pub fn when(flags: u32) -> Option<str> {
+    // Loaded only at the login screen or without a desktop: not part of signing in.
+    if flags & 16 != 0 { return .None }
     if flags & 1 != 0 { return .Some("") }
     if flags & 4 != 0 { return .Some("scheduled") }
     if flags & 8 != 0 { return .Some("watching") }

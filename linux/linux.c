@@ -147,13 +147,20 @@ static int table(const char *path, int v4, Sock **s, size_t *n, size_t *cap) {
 
 static uint32_t cams[64]; static size_t cams_n;
 
+// Made-up cameras can have any number, so all names are looked at.
+static int camera(void) {
+    DIR *d = opendir("/dev"); if (!d) return 1;
+    struct dirent *e; int there = 0; while (!there && (e = readdir(d))) there = !strncmp(e->d_name, "video", 5) && isdigit((unsigned char)e->d_name[5]);
+    closedir(d); return there;
+}
+
 // Every open TCP connection, 24 bytes each: owner's pid (0 if Linux hides it), then 4 or 6, 0, port, address.
 // Returns how many there are, which may be more than fit; -1 if they could not all be read.
 int64_t bt_tcp(uint8_t *out, size_t cap) {
     Sock *s = NULL; size_t n = 0, room = 0;
     int ok = table("/proc/net/tcp", 1, &s, &n, &room) & table("/proc/net/tcp6", 0, &s, &n, &room);
     if (!ok) { free(s); return -1; }
-    cams_n = 0; struct stat cam; int look = stat("/dev/video0", &cam) == 0 || stat("/dev/video1", &cam) == 0 || stat("/dev/video2", &cam) == 0;
+    cams_n = 0; int look = camera();
     if (n || look) {
         if (n) qsort(s, n, sizeof *s, by_inode);
         DIR *d = opendir("/proc"); struct dirent *e;
@@ -203,8 +210,8 @@ void bt_dir_close(uint64_t d) { if (d) closedir((DIR *)(uintptr_t)d); }
 
 // Length of the next name, 0 at the end. `kind`: 0 file, 1 folder, 2 link. `size` is the space it takes on the disk.
 // `twin` is the same number for every name of one file, and 0 if it has only one name.
-// `id` is the file's number on its disk. `age` is 0 for anything that is not yours or not a plain file or folder.
-uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin, uint64_t *id, uint64_t *age) {
+// `id` is the file's number on its disk, `stamp` changes with every change to it. `age` is 0 for anything that is not yours or not a plain file or folder.
+uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin, uint64_t *id, uint64_t *stamp, uint64_t *age) {
     struct dirent *e;
     while ((e = readdir((DIR *)(uintptr_t)d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -213,7 +220,7 @@ uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint3
         memcpy(out, e->d_name, n);
         *size = (uint64_t)s.st_blocks * 512; *kind = S_ISDIR(s.st_mode) ? 1 : S_ISLNK(s.st_mode) ? 2 : 0;
         *twin = *kind == 0 && s.st_nlink > 1 ? (uint64_t)s.st_ino ^ ((uint64_t)s.st_dev << 40) : 0;
-        *id = (uint64_t)s.st_ino; *age = s.st_uid == getuid() && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? bt_age(&s) : 0;
+        *id = (uint64_t)s.st_ino; *stamp = bt_stamp(&s); *age = s.st_uid == getuid() && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? bt_age(&s) : 0;
         return n;
     }
     return 0;
