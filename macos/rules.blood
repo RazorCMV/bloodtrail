@@ -7,6 +7,17 @@ pub fn bundle(path: str) -> str {
     path[0..at + 4].clone()
 }
 
+/// True if of the app itself nothing runs but an extension, which macOS starts on its own, say to draw a thumbnail.
+pub fn only_extension(a: App) -> bool {
+    let some = false
+    for p in a.paths {
+        if app_key(p) != a.key { continue }
+        if !std.text.ascii_lower_str(p).contains(".appex/") { return false }
+        some = true
+    }
+    some
+}
+
 pub fn app_key(path: str) -> str { std.text.lower(bundle(path)) }
 
 pub fn file_name(path: str) -> str {

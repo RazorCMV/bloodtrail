@@ -53,7 +53,7 @@ pub struct State {
     pub scroll: u64 = 0
     /// Where Back leads from an autopsy.
     pub origin: Page = .Trail
-    /// Tasks: the column that sorts, and the app whose processes are listed.
+    /// Tasks: the column that sorts, and the app whose processes are listed, or REST.
     pub sort: u64 = 2
     pub open: str = ""
     /// Milliseconds since the current page opened; drives the opening motion.
@@ -68,6 +68,9 @@ pub struct State {
     pub startup: Vec<bloodtrail.startup.Item> = []
     pub self_mem: Option<u64> = .None
 }
+
+/// Stands for the system and everything else where an app's key is expected. No path looks like it.
+pub const REST: str = "*"
 
 const PI: f32 = 3.14159265
 const A0: f32 = 2.35619449
@@ -168,12 +171,13 @@ pub fn first_row(s: State) -> u64 { std.num.min(s.scroll, scroll_max(s)) }
 
 /// Scrolls just enough to show the highlighted app.
 fn reveal(mut s: State) {
-    if s.hover.is_empty() { return }
+    if s.hover.is_empty() && !s.hover_rest { return }
     let from = first_row(s)
     if s.page == .Tasks {
         let lines = task_lines(s)
         for r in 0..lines.len() {
-            if lines[r].0 >= s.snap.apps.len() || lines[r].1.is_some() || s.snap.apps[lines[r].0].key != s.hover { continue }
+            if lines[r].1.is_some() { continue }
+            if if lines[r].0 >= s.snap.apps.len() { !s.hover_rest } else { s.snap.apps[lines[r].0].key != s.hover } { continue }
             if r < from { s.scroll = r } else { if r >= from + TASK_ROWS { s.scroll = r + 1 - TASK_ROWS } }
             return
         }
@@ -291,7 +295,8 @@ fn hit_tasks(s: State, x: f32, y: f32) -> Hit {
     if x < 20.0 || x > 1260.0 || y < TASK_Y || y >= TASK_Y + TASK_H * TASK_ROWS.to_f32() { return .Nothing }
     let lines = task_lines(s)
     let at = first_row(s) + ((y - TASK_Y) / TASK_H).to_u64()
-    if at >= lines.len() || lines[at].0 >= s.snap.apps.len() { return .Nothing }
+    if at >= lines.len() { return .Nothing }
+    if lines[at].0 >= s.snap.apps.len() { return .Rest }
     if x >= 1192.0 && lines[at].1.is_none() { return if s.snap.apps[lines[at].0].guard.is_empty() { .Shut(lines[at].0) } else { .Nothing } }
     if x >= 1138.0 && lines[at].1.is_none() { return .App(lines[at].0) }
     .Row(lines[at].0)
@@ -312,19 +317,32 @@ pub fn task_order(s: State) -> Vec<u64> {
     out
 }
 
-/// The lines of the task list: an app, or one process of the opened app. The last line, numbered
-/// past the apps, is the system and everything else.
+/// Members in the task list's order, as indexes.
+fn inner_order(ms: Vec<bloodtrail.model.Member>, cpu: bool) -> Vec<u64> {
+    let keys: Vec<(u64, u64)> = []
+    for q in 0..ms.len() { keys.push((if cpu { ms[q].cpu } else { ms[q].mem }, q)) }
+    keys.sort_by { a, b => b.0.cmp(a.0) }
+    let out: Vec<u64> = []
+    for k in keys { out.push(k.1) }
+    out
+}
+
+/// The lines of the task list: an app, or one process of the opened app. Numbered past the apps come
+/// the system and everything else; opened, first the memory outside all processes, numbered past
+/// its processes, then these.
 pub fn task_lines(s: State) -> Vec<(u64, Option<u64>)> {
     let out: Vec<(u64, Option<u64>)> = []
     for i in task_order(s) {
         out.push((i, .None))
         if s.snap.apps[i].key != s.open { continue }
-        let inner: Vec<(u64, u64)> = []
-        for q in 0..s.snap.apps[i].members.len() { inner.push((if s.sort == 3 { s.snap.apps[i].members[q].cpu } else { s.snap.apps[i].members[q].mem }, q)) }
-        inner.sort_by { a, b => b.0.cmp(a.0) }
-        for q in inner { out.push((i, .Some(q.1))) }
+        for q in inner_order(s.snap.apps[i].members, s.sort == 3) { out.push((i, .Some(q))) }
     }
-    out.push((s.snap.apps.len(), .None))
+    let past = s.snap.apps.len()
+    out.push((past, .None))
+    if s.open == REST {
+        out.push((past, .Some(s.snap.rest.len())))
+        for q in inner_order(s.snap.rest, s.sort == 3) { out.push((past, .Some(q))) }
+    }
     out
 }
 
@@ -781,6 +799,15 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         let top = TASK_Y + r.to_f32() * TASK_H
         let y = top + 18.0
         if q.0 >= apps.len() {
+            if q.1 is .Some(m) {
+                if m >= s.snap.rest.len() {
+                    mono(mut v, mut n, g, 68.0, y, 13.0, dim(), bloodtrail.sys.LOOSE)
+                    mono(mut v, mut n, g, COLS[2], y, 13.0, dim(), size_text(bloodtrail.model.loose(s.snap.mem_used, apps, s.snap.rest)))
+                } else { member(s, mut v, mut n, g, y, s.snap.rest[m]) }
+                continue
+            }
+            if s.hover_rest { lit(mut v, g, 20.0, top, 1240.0, TASK_H) }
+            mono(mut v, mut n, g, 32.0, y, 15.0, dim(), if s.open == REST { "-" } else { "+" })
             mono(mut v, mut n, g, 50.0, y, 15.0, dim(), bloodtrail.sys.OTHER)
             if s.snap.procs is .Some(all) { mono(mut v, mut n, g, COLS[1], y, 15.0, dim(), "${all - std.num.min(mine, all)}") }
             let used: u64 = 0
@@ -792,11 +819,7 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         }
         let a = apps[q.0]
         if q.1 is .Some(m) {
-            let p = a.members[m]
-            mono(mut v, mut n, g, 68.0, y, 13.0, dim(), clip(p.name, 32))
-            mono(mut v, mut n, g, COLS[1], y, 13.0, dim(), "pid ${p.pid}")
-            mono(mut v, mut n, g, COLS[2], y, 13.0, dim(), bloodtrail.model.bytes_text(p.mem))
-            mono(mut v, mut n, g, COLS[3], y, 13.0, dim(), cpu_text(s, p.cpu))
+            member(s, mut v, mut n, g, y, a.members[m])
             continue
         }
         let hot = a.key == s.hover
@@ -819,6 +842,16 @@ fn tasks_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     mono(mut v, mut n, g, 32.0, 788.0, 13.0, dim(), "Click a program to see its processes, a heading to sort. Nothing closes without your yes.")
     if lines.len() > TASK_ROWS { mono_end(mut v, mut n, g, 1248.0, 788.0, 13.0, dim(), "${from + 1} to ${from + shown} of ${lines.len()}, scroll") }
 }
+
+/// One process under an opened line.
+fn member(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet, y: f32, p: bloodtrail.model.Member) {
+    mono(mut v, mut n, g, 68.0, y, 13.0, dim(), if p.name.is_empty() { "unknown" } else { clip(p.name, 32) })
+    mono(mut v, mut n, g, COLS[1], y, 13.0, dim(), "pid ${p.pid}")
+    mono(mut v, mut n, g, COLS[2], y, 13.0, dim(), if p.known { bloodtrail.model.bytes_text(p.mem) } else { "unknown" })
+    mono(mut v, mut n, g, COLS[3], y, 13.0, dim(), if p.known || !bloodtrail.sys.HIDES_CPU { cpu_text(s, p.cpu) } else { "unknown" })
+}
+
+fn size_text(b: Option<u64>) -> str { if b is .Some(k) { bloodtrail.model.bytes_text(k) } else { "unknown" } }
 
 fn cpu_text(s: State, busy: u64) -> str {
     if s.snap.cpu_total is .Some(t) { bloodtrail.model.pct_text(bloodtrail.model.permille(busy, t)) } else { "unknown" }
@@ -1345,6 +1378,7 @@ pub fn update(mut s: State, m: Msg) {
             .Tab(1) => go(mut s, .Tasks)
             .Tab(2) => go(mut s, .Junk)
             .Row(i) => toggle(mut s, i)
+            .Rest => { if s.page == .Tasks { toggle_rest(mut s) } }
             .Sort(i) => { s.sort = i; s.scroll = 0 }
             .Tab(_) => go(mut s, .Startup)
             .Memory => { s.cpu = false; s.scroll = 0; arrange(mut s) }
@@ -1369,17 +1403,20 @@ pub fn update(mut s: State, m: Msg) {
                 if q.parts.len() == 0 { return }
                 let last = q.parts.len().to_i64() - 1
                 let at: i64 = if d > 0 { -1 } else { last + 1 }
+                if s.hover_rest && s.page == .Tasks { at = last }
                 for r in 0..q.parts.len() { if q.parts[r].key == s.hover { at = r.to_i64() } }
                 s.hover = q.parts[std.num.clamp(at + d, 0, last).to_u64()].key.clone()
-                s.hover_rest = false
+                s.hover_rest = s.hover == REST
+                if s.hover_rest { s.hover = "" }
                 reveal(mut s)
             } else {
                 let by = if sheet || s.page == .Tasks { d } else { if d > 0 { 1 } else { -1 } }
                 s.scroll = std.num.clamp(first_row(s).to_i64() + by, 0, scroll_max(s).to_i64()).to_u64()
-                if !sheet { s.hover = "" }
+                if !sheet { s.hover = ""; s.hover_rest = false }
             }
         }
         .Open => {
+            if s.page == .Tasks && s.hover_rest { toggle_rest(mut s) }
             if s.page == .Tasks && index_of(s, s.hover) is .Some(i) { toggle(mut s, i) }
             if s.page == .Trail && index_of(s, s.hover) is .Some(i) { s.picked = s.snap.apps[i].key.clone(); s.origin = .Trail; go(mut s, .Autopsy) }
             if s.page == .Junk && !s.hover.is_empty() { s.picked = s.hover.clone(); go(mut s, .Kind) }
@@ -1436,10 +1473,13 @@ fn toggle(mut s: State, i: u64) {
     s.open = if s.open == s.snap.apps[i].key { "" } else { s.snap.apps[i].key.clone() }
 }
 
-/// The task list's apps in order, for walking through them with the keys.
+fn toggle_rest(mut s: State) { s.open = if s.open == REST { "" } else { REST.clone() } }
+
+/// The task list's apps in order and the system, for walking through them with the keys.
 fn task_dial(s: State) -> Dial {
     let d = Dial {}
     for i in task_order(s) { d.parts.push(Part { key: s.snap.apps[i].key.clone(), amount: 0.0 }) }
+    d.parts.push(Part { key: REST.clone(), amount: 0.0 })
     d
 }
 

@@ -53,7 +53,9 @@ pub struct Job {
     unit_dirs: Vec<str> = []
     ids: Set<u64> = Set.new()
     held: Set<str> = Set.new()
-    tried: str = ""
+    /// The folders of `dirs` again, to find one by its address.
+    folders: Set<str> = Set.new()
+    tried: Set<str> = Set.new()
 }
 
 /// Names that hold passwords, history or money. They have no place in a cache, so finding one
@@ -153,7 +155,7 @@ fn hold(mut j: Job, k: u64) -> bool needs { bloodtrail.sys.Sys } {
         // The whole thing in the temp folder stays, not only the open file.
         let rest = f[start.len()..f.len()].clone()
         let end = rest.find(bloodtrail.sys.SLASH) catch { NotFound => rest.len() }
-        let _ = j.held.insert("$k|${std.text.lower(rest[0..end].clone())}")
+        let _ = j.held.insert(held_key(k, rest[0..end].clone()))
     }
     true
 }
@@ -161,7 +163,7 @@ fn hold(mut j: Job, k: u64) -> bool needs { bloodtrail.sys.Sys } {
 fn open_unit(mut j: Job) {
     let e = j.units.pop() catch { NotFound => { return } }
     j.unit = true
-    j.bad = bloodtrail.junk.spared(e.name) || j.held.contains("${j.at - 1}|${std.text.lower(e.name)}")
+    j.bad = bloodtrail.junk.spared(e.name) || j.held.contains(held_key(j.at - 1, e.name))
     if !j.bad { consider(mut j, e, "", true) }
 }
 
@@ -186,7 +188,7 @@ fn close_unit(mut j: Job) {
             if j.ids.insert(f.id) || f.id == 0 { j.bytes += f.size }
             j.files.push(File { spot: f.spot, path: f.path.clone(), size: f.size, id: f.id })
         }
-        if old { for d in j.unit_dirs { j.dirs.push((j.at - 1, d.clone())) } }
+        if old { for d in j.unit_dirs { j.dirs.push((j.at - 1, d.clone())); let _ = j.folders.insert("${j.at - 1}|$d") } }
     }
     j.unit = false
     j.bad = false
@@ -230,14 +232,43 @@ fn first(path: str) -> str {
     path[0..end].clone()
 }
 
-/// The files of one unit stand together in the list.
-fn try_unit(mut j: Job, from: u64, unit: str) needs { bloodtrail.sys.Sys } {
-    j.tried = unit.clone()
+/// Programs may name the same thing in other letters, so what is held is kept in small ones.
+fn held_key(spot: u64, top: str) -> str { "$spot|${std.text.lower(top)}" }
+
+/// Whether an old thing in the temp folder may go. It goes as a whole or stays as a whole, so before the first
+/// file goes, every file and folder in it is tried once. `from` is its first file: they stand together in the list.
+fn may_go(mut j: Job, spot: u64, top: str, from: u64) -> bool needs { bloodtrail.sys.Sys } {
+    let key = held_key(spot, top)
+    if j.tried.insert("$spot|$top") && !(as_listed(j, spot, top, from)) { let _ = j.held.insert(key.clone()) }
+    !j.held.contains(key)
+}
+
+fn as_listed(j: Job, spot: u64, top: str, from: u64) -> bool needs { bloodtrail.sys.Sys } {
+    let root = j.spots[spot].root.clone()
+    let files: Set<str> = Set.new()
     let i = from
-    while i < j.files.len() && "${j.files[i].spot}|${std.text.lower(first(j.files[i].path))}" == unit {
-        if bloodtrail.sys.wipe(j.spots[j.files[i].spot].root, j.files[i].path, j.files[i].id, DAYS * 86400, false).is_none() { let _ = j.held.insert(unit.clone()); return }
+    while i < j.files.len() && j.files[i].spot == spot && first(j.files[i].path) == top {
+        if bloodtrail.sys.wipe(root, j.files[i].path, j.files[i].id, DAYS * 86400, false).is_none() { return false }
+        let _ = files.insert(j.files[i].path.clone())
         i += 1
     }
+    if !j.folders.contains("$spot|$top") { return true }
+    // Its folders are read again: anything that came since the list was made keeps all of it.
+    let todo: Vec<str> = [top.clone()]
+    while !todo.is_empty() {
+        let dir = todo.pop() catch { NotFound => { break } }
+        if !bloodtrail.sys.unfold(root, dir, false) { return false }
+        let .Some(es) = bloodtrail.sys.list(under(root, dir)) else { return false }
+        for e in es {
+            if e.link || e.name.is_empty() || e.age < DAYS * 86400 { return false }
+            let path = "$dir${bloodtrail.sys.SLASH}${e.name}"
+            if e.dir {
+                if !j.folders.contains("$spot|$path") { return false }
+                todo.push(move path)
+            } else { if !files.contains(path) { return false } }
+        }
+    }
+    true
 }
 
 /// Deletes at most `budget` files of the list. True when it is through.
@@ -247,8 +278,8 @@ pub fn wipe(mut j: Job, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
         if j.next >= j.files.len() {
             // Emptied folders, the inner ones first. One with anything left in it stays by itself.
             for i in 0..j.dirs.len() {
-                let d = j.dirs[j.dirs.len() - 1 - i]
-                if !j.spots[d.0].stop { let _ = bloodtrail.sys.unfold(j.spots[d.0].root, d.1) }
+                let d = (j.dirs[j.dirs.len() - 1 - i].0, j.dirs[j.dirs.len() - 1 - i].1.clone())
+                if !j.spots[d.0].stop && may_go(mut j, d.0, first(d.1), j.files.len()) { let _ = bloodtrail.sys.unfold(j.spots[d.0].root, d.1, true) }
             }
             j.phase = .Done
             return true
@@ -258,13 +289,13 @@ pub fn wipe(mut j: Job, budget: u64) -> bool needs { bloodtrail.sys.Sys } {
         let spot = j.files[k].spot
         let old = j.spots[spot].way == .Old
         if j.spots[spot].stop { j.left += 1; continue }
-        if old {
-            let unit = "$spot|${std.text.lower(first(j.files[k].path))}"
-            // An old folder goes as a whole or stays as a whole: every file in it is tried before the first one goes.
-            if unit != j.tried { try_unit(mut j, k, unit) }
-            if j.held.contains(unit) { j.left += 1; continue }
+        let top = first(j.files[k].path)
+        if old && !may_go(mut j, spot, top, k) { j.left += 1; continue }
+        if bloodtrail.sys.wipe(j.spots[spot].root, j.files[k].path, j.files[k].id, if old { DAYS * 86400 } else { 0 }, true) is .Some(b) { j.gone += 1; j.freed += b } else {
+            j.left += 1
+            // Something changed at the last moment: nothing more of it goes.
+            if old { let _ = j.held.insert(held_key(spot, top)) }
         }
-        if bloodtrail.sys.wipe(j.spots[spot].root, j.files[k].path, j.files[k].id, if old { DAYS * 86400 } else { 0 }, true) is .Some(b) { j.gone += 1; j.freed += b } else { j.left += 1 }
     }
     false
 }

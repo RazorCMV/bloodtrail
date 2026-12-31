@@ -28,6 +28,6 @@ int64_t bt_disabled(b *o, size_t c) { (void)o; (void)c; return 0; } int32_t bt_s
 int32_t bt_seen(void) { return 1; }
 u bt_real(const b *p, size_t n, b *o, size_t c) { (void)p; (void)n; (void)o; (void)c; return 0; }
 int32_t bt_wipe(const b *r, size_t m, const b *p, size_t n, u i, u a, int32_t y, u *q) { (void)r; (void)m; (void)p; (void)n; (void)i; (void)a; (void)y; *q = 0; return 0; }
-int32_t bt_unfold(const b *r, size_t m, const b *p, size_t n) { (void)r; (void)m; (void)p; (void)n; return 0; }
+int32_t bt_unfold(const b *r, size_t m, const b *p, size_t n, int32_t y) { (void)y; (void)r; (void)m; (void)p; (void)n; return 0; }
 int64_t bt_held(const b *r, size_t m, b *o, size_t c) { (void)r; (void)m; (void)o; (void)c; return -1; }
 int64_t bt_mic(u *o, size_t c) { (void)c; o[0] = 401; return 1; }

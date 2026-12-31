@@ -164,7 +164,7 @@ test "tasks sort by any column and open into processes" {
     update(mut s, .Click(.Sort(0)))
     assert s.snap.apps[task_order(s)[0]].name == "large"
     assert task_lines(s).len() == 3
-    assert hit(s, 100.0, 260.0) == .Row(1) && hit(s, 1160.0, 260.0) == .App(1) && hit(s, 1220.0, 260.0) == .Shut(1) && hit(s, 100.0, 312.0) == .Nothing
+    assert hit(s, 100.0, 260.0) == .Row(1) && hit(s, 1160.0, 260.0) == .App(1) && hit(s, 1220.0, 260.0) == .Shut(1) && hit(s, 100.0, 312.0) == .Rest && hit(s, 100.0, 338.0) == .Nothing
     update(mut s, .Click(.Row(1)))
     let l = task_lines(s)
     assert l.len() == 5 && l[1].1 == .Some(1) && l[2].1 == .Some(0)
@@ -172,6 +172,45 @@ test "tasks sort by any column and open into processes" {
     assert s.page == .Autopsy
     update(mut s, .Click(.Back))
     assert s.page == .Tasks
+}
+
+test "the system line opens into its processes, biggest first, under what no process holds" {
+    let s = two()
+    s.snap.rest = [
+        bloodtrail.model.Member { pid: 4, name: "little", mem: 3, cpu: 9 }
+        bloodtrail.model.Member { pid: 5, name: "heavy", mem: 30, cpu: 1 }
+        bloodtrail.model.Member { pid: 6, name: "secret", mem: 0, cpu: 0, known: false }
+    ]
+    update(mut s, .Click(.Tab(1)))
+    s.age = OPENING_MS
+    assert hit(s, 100.0, 312.0) == .Rest && hit(s, 1220.0, 312.0) == .Rest
+    update(mut s, .Hover(.Rest))
+    assert same(s, .Rest)
+    update(mut s, .Click(.Rest))
+    let l = task_lines(s)
+    assert l.len() == 7 && l[2].1 == .None && l[3] == (2, .Some(3)) && l[4].1 == .Some(1) && l[5].1 == .Some(0)
+    // 150 in use, 100 in apps, 33 in the rest that can be read.
+    assert bloodtrail.model.loose(s.snap.mem_used, s.snap.apps, s.snap.rest) == .Some(17)
+    assert bloodtrail.model.loose(.Some(120), s.snap.apps, s.snap.rest) == .None
+    assert bloodtrail.model.loose(.None, s.snap.apps, s.snap.rest) == .None
+    // Nothing in it can be closed: every line only folds the list.
+    for y in [338.0f32, 364.0, 390.0, 416.0] { assert hit(s, 1220.0, y) == .Rest && hit(s, 1160.0, y) == .Rest }
+    assert s.dialog.ask == .Nothing
+    update(mut s, .Click(.Sort(3)))
+    assert task_lines(s)[4].1 == .Some(0)
+    update(mut s, .Click(.Rest))
+    assert task_lines(s).len() == 3
+}
+
+test "the keys reach the system line and open it" {
+    let s = two()
+    update(mut s, .Click(.Tab(1)))
+    for _i in 0..5u64 { update(mut s, .Step(1)) }
+    assert s.hover_rest && s.hover.is_empty()
+    update(mut s, .Open)
+    assert s.open == REST
+    update(mut s, .Step(-1))
+    assert !s.hover_rest && s.hover == "small"
 }
 
 fn opened(mut s: State) { s.dialog.ready = true }

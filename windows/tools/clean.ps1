@@ -8,8 +8,9 @@ public static class Age{
 [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)]static extern IntPtr CreateFileW(string p,uint a,uint s,IntPtr x,uint d,uint f,IntPtr t);
 [DllImport("kernel32",SetLastError=true)]static extern bool SetFileInformationByHandle(IntPtr h,int c,long[] b,int n);
 [DllImport("kernel32")]static extern bool CloseHandle(IntPtr h);
-public static void Set(string p,int days){long t=DateTime.Now.AddDays(-days).ToFileTime();IntPtr h=CreateFileW(p,0x100,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
-if(h==(IntPtr)(-1)||!SetFileInformationByHandle(h,0,new long[]{t,t,t,t,0},40))throw new Exception("age "+p);CloseHandle(h);}}
+public static void Set(string p,int days){Set(p,days,days);}
+public static void Set(string p,int days,int read){long t=DateTime.Now.AddDays(-days).ToFileTime(),r=DateTime.Now.AddDays(-read).ToFileTime();IntPtr h=CreateFileW(p,0x100,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+if(h==(IntPtr)(-1)||!SetFileInformationByHandle(h,0,new long[]{t,r,t,t,0},40))throw new Exception("age "+p);CloseHandle(h);}}
 '@
 $X=Join-Path ([IO.Path]::GetTempPath()) ("bt-fake-"+[guid]::NewGuid().ToString('N').Substring(0,8)); $H="$X\home"; $L="$H\AppData\Local"; $T="$L\Temp"
 function F($p,$n=1000){ [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)); [IO.File]::WriteAllBytes($p,(New-Object byte[] $n)) }
@@ -20,6 +21,9 @@ $go=@("$T\old.tmp","$T\oldset\a.txt","$T\oldset\in\b.txt","$T\OLD set ю.txt","$
 $stay=@("$T\new.tmp","$T\mixed\old.txt","$T\mixed\new.txt","$T\withlink\old.txt","$T\open\held.txt","$T\open\other.txt","$T\purse\wallet.dat","$T\purse\old.txt","$T\changed.tmp","$T\swapped.tmp","$T\turned\x.txt","$T\future.tmp")
 ($go+$stay | ? { $_ -notmatch 'hard\.tmp$' }) | % { F $_ }
 [void](New-Item -ItemType HardLink -Path "$T\hard.tmp" -Target "$docs\keep.bin"); J "$T\withlink\docs" $docs; J "$T\doclink" $docs
+# A folder goes whole or stays whole, whatever keeps one part of it. A loaded library has no open file.
+$whole="$T\grew\old1","$T\grew\old2","$T\ro\x","$T\ro\y","$T\lib\data"; $whole | % { F $_ }; $stay+=$whole+"$T\lib\l.dll","$T\read.txt"; F "$T\read.txt"
+Copy-Item "$env:SystemRoot\System32\version.dll" "$T\lib\l.dll"; [void][IO.Directory]::CreateDirectory("$T\grew\empty"); [void][IO.Directory]::CreateDirectory("$T\hollow\a"); [void][IO.Directory]::CreateDirectory("$T\hollow\b")
 # Browsers and Discord: passwords and history lie right beside the caches.
 $V="$L\Vivaldi\User Data"; $go+="$V\Default\Cache\Cache_Data\f_01","$V\Default\Code Cache\js\x_0","$V\Default\GPUCache\data_1","$V\ShaderCache\data_0"
 $stay+="$V\Default\Cookies","$V\Default\History","$V\Default\Login Data","$V\Local State","$V\Profile 1\Cache\Cookies","$V\Profile 1\Cache\f_02","$V\Default\Cache\Cache_Data\late\n_1"
@@ -30,6 +34,9 @@ $D="$H\AppData\Roaming\discordptb"; $go+="$D\Cache\Cache_Data\f_04"; $stay+="$D\
 $N="$L\AMD\DxCache"; F "$N\shader.bin"
 Get-ChildItem $T -Recurse -Force | ? { !$_.LinkType -or $_.LinkType -eq 'HardLink' } | sort { -$_.FullName.Length } | % { [Age]::Set($_.FullName, 30) }
 Get-ChildItem $T -Recurse -Force | ? { $_.LinkType -eq 'Junction' } | % { [Age]::Set($_.FullName, 30) }
+[IO.File]::SetAttributes("$T\ro\y",'ReadOnly'); [Age]::Set("$T\ro\y",30); [Age]::Set("$T\read.txt",30,1)
+Add-Type '[System.Runtime.InteropServices.DllImport("kernel32",CharSet=System.Runtime.InteropServices.CharSet.Unicode)]public static extern System.IntPtr LoadLibraryW(string p);[System.Runtime.InteropServices.DllImport("kernel32")]public static extern bool FreeLibrary(System.IntPtr h);' -Name Lib -Namespace W
+$lib=[W.Lib]::LoadLibraryW("$T\lib\l.dll"); if($lib -eq [IntPtr]::Zero){throw 'library'}; [Age]::Set("$T\lib\l.dll",30)
 [Age]::Set("$T\new.tmp",6); [Age]::Set("$T\mixed\new.txt",1); [Age]::Set("$T\future.tmp",-30)
 [void][IO.Directory]::CreateDirectory("$X\bin"); Copy-Item "$env:SystemRoot\System32\PING.EXE" "$X\bin\brave.exe"
 $own=Start-Process "$X\bin\brave.exe" '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
@@ -51,6 +58,7 @@ try {
   [IO.File]::AppendAllText("$T\changed.tmp",'x'); [IO.File]::Delete("$T\swapped.tmp"); F "$T\swapped.tmp"; [Age]::Set("$T\swapped.tmp",30)
   [IO.Directory]::Delete("$T\turned",$true); [void][IO.Directory]::CreateDirectory("$docs\trap"); F "$docs\trap\x.txt"; J "$T\turned" "$docs\trap"; $stay=$stay | ? { $_ -ne "$T\turned\x.txt" }; $stay+="$docs\trap\x.txt"
   F "$V\Default\Cache\Cache_Data\f_new"; $stay+="$V\Default\Cache\Cache_Data\f_new"
+  "$T\grew\NEW","$T\hollow\b\NEW" | % { F $_; [Age]::Set($_,30); $stay+=$_ }
   $before=All; [void][IO.Directory]::CreateDirectory("$X\go"); $rest=$p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $after=All
   $gone=@($before | ? { !$after.Contains($_) })
   $game=($lines -match 'note\tGPU shader cache\t.*game is running').Count -gt 0
@@ -62,9 +70,10 @@ try {
   $lost=@($stay+"$docs\thesis.docx","$docs\photos\cat.jpg","$docs\keep.bin" | ? { !(Test-Path -LiteralPath $_) }); Ok "every trap is still there ($($stay.Count+3))" (!$lost); $lost | % { "       lost $_" }
   Ok 'the list shown is the list deleted' (!(@($gone | ? { $would -notcontains $_ })))
   Ok 'an emptied old folder is removed' (!(Test-Path "$T\oldset")); Ok 'cache folders themselves stay' (Test-Path "$V\Default\Cache\Cache_Data")
+  Ok 'empty folders of one that stays, stay' ((Test-Path "$T\grew\empty") -and (Test-Path "$T\hollow\a"))
   Ok 'a second name frees nothing and the file lives' ((Get-Item "$docs\keep.bin").Length -eq 5000)
   $rest; $lines | ? { $_ -like 'note*' }
-} finally { $held.Close(); if(!$own.HasExited){ $own.Kill(); $own.WaitForExit() }
+} finally { $held.Close(); [void][W.Lib]::FreeLibrary($lib); if(Test-Path "$T\ro\y"){[IO.File]::SetAttributes("$T\ro\y",'Normal')}; if(!$own.HasExited){ $own.Kill(); $own.WaitForExit() }
   # Links first, so that nothing is ever removed through one.
   $q=New-Object Collections.Stack; $q.Push($X); while($q.Count){ foreach($e in (New-Object IO.DirectoryInfo $q.Pop()).GetDirectories()){ if($e.Attributes -band 1024){[IO.Directory]::Delete($e.FullName)}else{$q.Push($e.FullName)} } }
   if($X -like '*\bt-fake-*'){ [IO.Directory]::Delete($X,$true) } }

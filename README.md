@@ -48,7 +48,7 @@ Deleted files are gone for good; they don't go to the recycle bin. So the rules 
 
 | | What can go |
 |---|---|
-| Your temp folder | Only things untouched for 7 days. A folder goes whole or stays whole: one new, open or odd file inside keeps all of it. |
+| Your temp folder | Only things nobody read or changed for 7 days. A folder goes whole or stays whole: one new, open, loaded, locked or odd file inside keeps all of it. |
 | Browser and Discord caches | Everything in the cache folder, only while that program is closed. |
 | Shader caches (Windows) | Everything, only while no game is running. Games may stutter at first while they rebuild it. |
 | Recycle bin, Windows temp folder, developer caches | Shown, never cleaned. |

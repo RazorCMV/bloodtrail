@@ -1,6 +1,9 @@
 /// How Linux names programs, and which processes make up one app.
 namespace bloodtrail.model
 
+/// Only Macs run a part of an app without the app.
+pub fn only_extension(_a: App) -> bool { false }
+
 pub fn app_key(path: str) -> str { path.clone() }
 
 pub fn file_name(path: str) -> str {

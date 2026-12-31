@@ -232,7 +232,7 @@ pub struct Entry { pub name: str, pub dir: bool, pub link: bool, pub size: u64, 
 
 /// One folder listing, names and sizes only. The folder is opened for listing, a file never is.
 /// `twin` and `id` are the number the disk gives a file: every name of one file has the same. 0 if the disk has none.
-/// `age` is the time since it was made, written or changed in any way, whichever is latest, in seconds.
+/// `age` is the time since it was made, read, written or changed in any way, whichever is latest, in seconds.
 pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     let w = wide("\\\\?\\$dir")
     // List only, shared with everyone, must exist, a folder and not what a link points to.
@@ -268,7 +268,11 @@ pub fn list(dir: str) -> Option<Vec<Entry>> needs { Sys } {
     .Some(move out)
 }
 
-fn latest(v: [u8], at: u64) -> u64 { std.num.max(std.bytes.load_u64_le(v, at + 8), std.num.max(std.bytes.load_u64_le(v, at + 24), std.bytes.load_u64_le(v, at + 32))) }
+/// Reading a file counts. Reading a folder does not: looking for old files does that too.
+fn latest(v: [u8], at: u64) -> u64 {
+    let read = if std.bytes.load_u32_le(v, at + 56) & 16 == 0 { std.bytes.load_u64_le(v, at + 16) } else { 0 }
+    std.num.max(std.num.max(read, std.bytes.load_u64_le(v, at + 8)), std.num.max(std.bytes.load_u64_le(v, at + 24), std.bytes.load_u64_le(v, at + 32)))
+}
 
 /// Whole seconds. A time in the future or none at all counts as just now.
 fn age_of(time: u64, last: u64) -> u64 { if last == 0 || last >= time { 0 } else { (time - last) / 10000000 } }
@@ -320,9 +324,14 @@ fn seize(root: str, path: str, folder: bool) -> Option<(u64, Vec<u8>)> needs { S
     .Some((h, move info))
 }
 
+/// Marks an opened thing to be deleted when it is closed, or takes the mark back.
+fn mark(h: u64, go: bool) -> bool needs { Sys } {
+    let v: Vec<u8> = [if go { 1 } else { 0 }]
+    Sys.set_info(h, 4, v, 1) != 0
+}
+
 fn drop(h: u64) -> bool needs { Sys } {
-    let yes: Vec<u8> = [1]
-    let ok = Sys.set_info(h, 4, yes, 1) != 0
+    let ok = mark(h, true)
     let _ = Sys.close_handle(h)
     ok
 }
@@ -334,17 +343,24 @@ pub fn wipe(root: str, path: str, id: u64, age: u64, really: bool) -> Option<u64
     let .Some(f) = seize(root, path, false) else { return .None }
     let v = f.1.view_of()
     let same = std.bytes.load_u32_le(v, 44).to_u64() << 32 | std.bytes.load_u32_le(v, 48).to_u64()
-    let last = std.num.max(std.bytes.load_u64_le(v, 4), std.bytes.load_u64_le(v, 20))
+    let last = std.num.max(std.num.max(std.bytes.load_u64_le(v, 4), std.bytes.load_u64_le(v, 12)), std.bytes.load_u64_le(v, 20))
     if id == 0 || same != id || age_of(now(), last) < age { let _ = Sys.close_handle(f.0); return .None }
     let size = std.bytes.load_u32_le(v, 32).to_u64() << 32 | std.bytes.load_u32_le(v, 36).to_u64()
     let others = std.bytes.load_u32_le(v, 40) > 1
-    if !really { let _ = Sys.close_handle(f.0) } else { if !drop(f.0) { return .None } }
+    if !really {
+        // Windows itself says whether it could go: not if a program has it loaded or it is read-only. The mark is taken back at once.
+        let could = mark(f.0, true) && mark(f.0, false)
+        let _ = Sys.close_handle(f.0)
+        if !could { return .None }
+    } else { if !drop(f.0) { return .None } }
     .Some(if others { 0 } else { size })
 }
 
 /// Removes one folder if it is empty. Windows itself refuses one that is not.
-pub fn unfold(root: str, path: str) -> bool needs { Sys } {
+/// Without `really` it only makes sure that nobody has it open and that it is not read-only.
+pub fn unfold(root: str, path: str, really: bool) -> bool needs { Sys } {
     let .Some(f) = seize(root, path, true) else { return false }
+    if !really { let _ = Sys.close_handle(f.0); return std.bytes.load_u32_le(f.1.view_of(), 0) & 1 == 0 }
     drop(f.0)
 }
 
@@ -490,6 +506,10 @@ pub fn write(path: str, name: str, kind: u32, data: Vec<u8>, make: bool) -> bool
 /// Words and measures that differ between systems.
 pub const SYSTEM: str = "Windows"
 pub const OTHER: str = "Windows and other"
+/// Memory that no listed process accounts for.
+pub const LOOSE: str = "Not in any process: kernel, drivers, shared memory"
+/// Whether the CPU use of other users' processes is hidden along with their memory.
+pub const HIDES_CPU: bool = false
 pub const TCP_NOTE: str = "tcp only, this pc excluded"
 pub const QUIET_1: str = "It has no open window to close."
 pub const QUIET_2: str = "If it sits by the clock, quit it there: that is safer."
