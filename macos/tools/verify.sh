@@ -9,8 +9,8 @@ awk -F'\t' 'function mb(s){gsub(/[+-]/,"",s);u=substr(s,length(s));v=s+0;return 
  END{printf "  compared %d, mismatches %d, only in ours %d\n",n,bad,gone}' "$T/top" "$T/bt"
 echo "== system row: every process once, and the memory adds up"
 awk -F'\t' '$1=="app"{a+=$3;n+=$5}$1=="rest"{n++;if($4=="unknown")h++;else r+=$4}$1=="procs"{p=$2}$1=="mem_used"{u=$2}$1=="loose"{l=$2}
- END{m=1048576;printf "  processes %d of %d, memory hidden for %d\n  apps %.0f + rest %.0f + loose %s = used %.0f MB\n",n,p,h,a/m,r/m,l=="unknown"?l:sprintf("%.0f",l/m),u/m
- if(p-n>1||n>p||(l=="unknown"?a+r<u:a+r+l-u>m||u-a-r-l>m)){print "  MISMATCH";exit 1}}' "$T/bt"; row=$?
+ END{m=1048576;printf "  processes %d of %d, memory hidden for %d\n  apps %.0f + rest %.0f + loose %s = used %.0f MB\n",n,p,h,a/m,r/m,(l=="unknown"?l:sprintf("%.0f",l/m)),u/m
+ if(p-n>1||n>p||(l=="unknown"&&a+r<u)||(l!="unknown"&&(a+r+l-u>m||u-a-r-l>m))){print "  MISMATCH";exit 1}}' "$T/bt"; row=$?
 echo "== connections (< ours only, > lsof only)"
 awk -F'\t' '$1=="conn"{print $2,$3,$4}' "$T/bt" | sort -u > "$T/a"
 awk 'NR>1{n=split($9,q,"->");r=q[2];p=r;sub(/.*:/,"",p);sub(/:[0-9]+$/,"",r);gsub(/[][]/,"",r);if(r!~/^127\./&&r!="::1")print $2,r,p}' "$T/lsof" | sort -u > "$T/b"

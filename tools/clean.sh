@@ -40,7 +40,7 @@ s "$T/open/held.txt"; s "$T/open/other.txt"; s "$T/cwd/other.txt"; s "$T/purse/w
 # A folder goes whole or stays whole, whatever keeps one part of it.
 s "$T/grew/old1"; s "$T/grew/old2"; mkdir -p "$T/grew/empty"; s "$T/ro/top"; s "$T/ro/sub/y"; chmod 555 "$T/ro/sub"; mkdir -p "$T/hollow/a" "$T/hollow/b"; g "$T/whole/a"; mkdir -p "$T/whole/empty"
 s "$T/lib/data"; s "$T/locked/x"; s "$T/locked/y"; if [ $mac ]; then chflags uchg "$T/locked/y"; s "$T/acl/x"; s "$T/acl/y"; chmod +a "everyone deny delete" "$T/acl/y"; else sudo chattr +i "$T/locked/y" || bad=1; fi
-printf 'int x;\n' > "$X/l.c"; cc -shared -fPIC -o "$T/lib/l.so" "$X/l.c"; stay+=("$T/lib/l.so")
+mkdir -p "$X/bin"; printf 'int x;\n' > "$X/l.c"; cc -shared -fPIC -o "$T/lib/l.so" "$X/l.c"; stay+=("$T/lib/l.so")
 printf '#include <dlfcn.h>\n#include <unistd.h>\nint main(int n, char **a) { if (!dlopen(a[1], RTLD_NOW)) return 1; sleep(90); }\n' > "$X/load.c"; cc -o "$X/bin/load" "$X/load.c" $([ $mac ] || echo -ldl); "$X/bin/load" "$T/lib/l.so" & o=$!
 if [ ! $mac ]; then f "$T/roots.txt"; sudo chown root "$T/roots.txt"; stay+=("$T/roots.txt"); fi
 g "$G/Default/Cache/Cache_Data/f_01"; g "$G/Default/Code Cache/js/x_0"; g "$GS/Default/GPUCache/data_1"; g "$GS/ShaderCache/data_0"; ln -s "$W" "$G/Default/Cache/deeper"
