@@ -59,7 +59,13 @@ fn homes(home: str) -> Vec<(str, str, str)> needs { bloodtrail.sys.Sys } {
     if bloodtrail.sys.exists(snap) { if bloodtrail.sys.list(snap) is .Some(es) {
         for e in es { if e.dir && !e.link {
             out.push((" (Snap)", "$snap/${e.name}/common/.cache", "$snap/${e.name}/common"))
-            out.push((" (Snap)", "$snap/${e.name}/current/.cache", "$snap/${e.name}/current/.config"))
+            // `current` is a link to the folder of the version in use, right beside it.
+            let own = "${bloodtrail.sys.truth(home) ?? home}/snap/${e.name}/"
+            let now = bloodtrail.sys.truth("$snap/${e.name}/current") ?? ""
+            if now.starts_with(own) && now.len() > own.len() {
+                let v = now[own.len()..now.len()].clone()
+                out.push((" (Snap)", "$snap/${e.name}/$v/.cache", "$snap/${e.name}/$v/.config"))
+            }
         } }
     } }
     out
@@ -179,6 +185,17 @@ pub fn fits(it: Item, real: str) -> bool {
     if way(it) == .Old { return real == "/tmp" }
     if way(it) != .Whole { return false }
     for c in CACHES { if real.ends_with("/$c") { return true } }
+    false
+}
+
+/// Whether the true address is the usual one in your home, or in the folder your session names for it.
+/// A link anywhere on the way leads elsewhere.
+pub fn in_place(it: Item, real: str) -> bool needs { bloodtrail.sys.Sys } {
+    for top in [bloodtrail.sys.home(), bloodtrail.sys.own_folder("XDG_CACHE_HOME", ".cache"), bloodtrail.sys.own_folder("XDG_CONFIG_HOME", ".config")] {
+        if top.is_empty() || !it.path.starts_with("$top/") { continue }
+        let .Some(at) = bloodtrail.sys.truth(top) else { return false }
+        return real == "$at${it.path[top.len()..it.path.len()]}"
+    }
     false
 }
 

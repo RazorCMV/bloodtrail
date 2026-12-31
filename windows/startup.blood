@@ -17,6 +17,9 @@ pub struct Item {
 
 pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.place}|${it.value}|${it.name}" }
 
+/// Where it is set, for telling apart two of the same name.
+pub fn Item.detail(it: bloodtrail.startup.Item) -> str { "Set in: ${it.from}" }
+
 const RUN: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 const RUN32: str = "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run"
 const OKAY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved"

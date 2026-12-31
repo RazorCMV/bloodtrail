@@ -136,6 +136,8 @@ int64_t bt_tcp(uint32_t pid, uint8_t *out, size_t cap) {
         uint8_t *o = out + count * 20; memset(o, 0, 20); o[0] = v4 ? 4 : 6;
         uint16_t port = (uint16_t)a->insi_fport; memcpy(o + 2, &port, 2); // already in network order
         if (v4) memcpy(o + 4, &a->insi_faddr.ina_46.i46a_addr4, 4); else memcpy(o + 4, &a->insi_faddr.ina_6, 16);
+        // Inside link-local addresses macOS keeps the number of the network interface, which is not part of the address.
+        if (!v4 && o[4] == 0xfe && (o[5] & 0xc0) == 0x80) o[6] = o[7] = 0;
         count++;
     }
     free(f); return count;
@@ -196,8 +198,8 @@ void bt_dir_close(uint64_t d) { if (d) closedir((DIR *)(uintptr_t)d); }
 
 // Length of the next name, 0 at the end. `kind`: 0 file, 1 folder, 2 link. `size` is the space it takes on the disk.
 // `twin` is the same number for every name of one file, and 0 if it has only one name.
-// `id` is the file's number on its disk. `age` is 0 for anything that is not yours or not a plain file or folder.
-uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin, uint64_t *id, uint64_t *age) {
+// `id` is the file's number on its disk, `stamp` changes with every change to it. `age` is 0 for anything that is not yours or not a plain file or folder.
+uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint32_t *kind, uint64_t *twin, uint64_t *id, uint64_t *stamp, uint64_t *age) {
     struct dirent *e;
     while ((e = readdir((DIR *)(uintptr_t)d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -206,14 +208,14 @@ uint64_t bt_dir_next(uint64_t d, uint8_t *out, size_t cap, uint64_t *size, uint3
         memcpy(out, e->d_name, n);
         *size = (uint64_t)s.st_blocks * 512; *kind = S_ISDIR(s.st_mode) ? 1 : S_ISLNK(s.st_mode) ? 2 : 0;
         *twin = *kind == 0 && s.st_nlink > 1 ? (uint64_t)s.st_ino ^ ((uint64_t)(uint32_t)s.st_dev << 40) : 0;
-        *id = (uint64_t)s.st_ino; *age = s.st_uid == getuid() && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? bt_age(&s) : 0;
+        *id = (uint64_t)s.st_ino; *stamp = bt_stamp(&s); *age = s.st_uid == getuid() && (S_ISREG(s.st_mode) || S_ISDIR(s.st_mode)) ? bt_age(&s) : 0;
         return n;
     }
     return 0;
 }
 
 // The label of one launch agent. `flags`: 1 it starts at sign in, 2 its file says switched off,
-// 4 it runs on a schedule, 8 it runs when a file or another program changes.
+// 4 it runs on a schedule, 8 it runs when a file or another program changes, 16 it is not for the desktop session.
 uint64_t bt_agent(const uint8_t *p, size_t n, uint8_t *out, size_t cap, uint32_t *flags) {
     @autoreleasepool {
         char c[PATH_MAX]; *flags = 0; if (!cpath(p, n, c)) return 0;
@@ -223,7 +225,8 @@ uint64_t bt_agent(const uint8_t *p, size_t n, uint8_t *out, size_t cap, uint32_t
         // Kept alive only while a file or another program is there: that is waiting for a change, not a start at sign in.
         BOOL rules = [keep isKindOfClass:NSDictionary.class], waits = rules && (keep[@"PathState"] || keep[@"OtherJobEnabled"]) && !keep[@"SuccessfulExit"] && !keep[@"Crashed"];
         BOOL starts = ([run isKindOfClass:NSNumber.class] && [run boolValue]) || (rules && !waits) || ([keep isKindOfClass:NSNumber.class] && [keep boolValue]);
-        *flags = (starts ? 1u : 0u) | (every || at ? 4u : 0u) | (waits || d[@"WatchPaths"] || d[@"QueueDirectories"] ? 8u : 0u) | ([off isKindOfClass:NSNumber.class] && [off boolValue] ? 2u : 0u);
+        id kind = d[@"LimitLoadToSessionType"]; BOOL desk = !kind || ([kind isKindOfClass:NSString.class] && [kind isEqual:@"Aqua"]) || ([kind isKindOfClass:NSArray.class] && [kind containsObject:@"Aqua"]);
+        *flags = (desk ? 0u : 16u) | (starts ? 1u : 0u) | (every || at ? 4u : 0u) | (waits || d[@"WatchPaths"] || d[@"QueueDirectories"] ? 8u : 0u) | ([off isKindOfClass:NSNumber.class] && [off boolValue] ? 2u : 0u);
         return put(label, out, cap);
     }
 }

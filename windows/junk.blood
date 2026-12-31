@@ -174,6 +174,17 @@ pub fn fits(it: Item, real: str) -> bool {
     false
 }
 
+/// Whether the true address is the usual one in your own folders. A link anywhere on the way leads elsewhere.
+pub fn in_place(it: Item, real: str) -> bool needs { bloodtrail.sys.Sys } {
+    for name in ["%LOCALAPPDATA%", "%APPDATA%", "%USERPROFILE%"] {
+        let .Some(top) = bloodtrail.sys.expand(name) else { continue }
+        if !bloodtrail.sys.starts(it.path, "$top\\") { continue }
+        let .Some(at) = bloodtrail.sys.truth(top) else { return false }
+        return std.text.lower(real) == std.text.lower("$at${it.path[top.len()..it.path.len()]}")
+    }
+    false
+}
+
 /// Things in the temp folder that are never touched.
 pub fn spared(_name: str) -> bool { false }
 

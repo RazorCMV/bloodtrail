@@ -31,6 +31,9 @@ $go[-4..-1]+$stay[-7..-1] | % { F $_ }; J "$V\Profile 2\Cache" $docs; J "$V\Defa
 $B="$L\BraveSoftware\Brave-Browser\User Data"; F "$B\Default\Cache\f_03"; $stay+="$B\Default\Cache\f_03"
 $Z="$L\zen\Profiles\ab.default"; $go+="$Z\cache2\entries\AA"; $stay+="$Z\cookies.sqlite"; F $go[-1]; F $stay[-1]
 $D="$H\AppData\Roaming\discordptb"; $go+="$D\Cache\Cache_Data\f_04"; $stay+="$D\Local Storage\token"; F $go[-1]; F $stay[-1]
+# A cache file that is open, one that changes after the look, one that gets odd company, and a folder that is a link one level higher.
+$go+="$D\Code Cache\js\free"; $Z2="$L\zen\Profiles\cd.default\cache2\entries"; $late="$D\Code Cache\js\held","$D\GPUCache\changed","$Z2\BB","$docs\linked\Cache\work"; F $go[-1]; $late | % { F $_ }; $stay+=$late
+J "$H\AppData\Roaming\discordcanary" "$docs\linked"
 $N="$L\AMD\DxCache"; F "$N\shader.bin"
 Get-ChildItem $T -Recurse -Force | ? { !$_.LinkType -or $_.LinkType -eq 'HardLink' } | sort { -$_.FullName.Length } | % { [Age]::Set($_.FullName, 30) }
 Get-ChildItem $T -Recurse -Force | ? { $_.LinkType -eq 'Junction' } | % { [Age]::Set($_.FullName, 30) }
@@ -40,6 +43,8 @@ $lib=[W.Lib]::LoadLibraryW("$T\lib\l.dll"); if($lib -eq [IntPtr]::Zero){throw 'l
 [Age]::Set("$T\new.tmp",6); [Age]::Set("$T\mixed\new.txt",1); [Age]::Set("$T\future.tmp",-30)
 [void][IO.Directory]::CreateDirectory("$X\bin"); Copy-Item "$env:SystemRoot\System32\PING.EXE" "$X\bin\brave.exe"
 $own=Start-Process "$X\bin\brave.exe" '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
+$play="$X\steamapps\common\Made up"; [void][IO.Directory]::CreateDirectory($play); Copy-Item "$env:SystemRoot\System32\PING.EXE" "$play\game.exe"; $gamer=Start-Process "$play\game.exe" '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden
+$held2=[IO.File]::Open("$D\Code Cache\js\held",'Open','Read','ReadWrite,Delete')
 $held=[IO.File]::Open("$T\open\held.txt",'Open','Read','ReadWrite,Delete')
 $bad=0; function Ok($what,$yes){ if($yes){"  ok   $what"}else{"  BAD  $what";$script:bad++} }
 function Run($temp,$arg){ $i=New-Object Diagnostics.ProcessStartInfo $Exe,"`"$arg`""; $i.UseShellExecute=$false; $i.RedirectStandardOutput=$true; $i.StandardOutputEncoding=[Text.Encoding]::UTF8
@@ -49,16 +54,19 @@ function All { $s=New-Object Collections.Generic.HashSet[string]; $q=New-Object 
 try {
   # A temp setting that points at documents.
   $p=Run $docs 'look'; $o=$p.StandardOutput.ReadToEnd(); Ok 'a temp setting that points at documents is refused' ($o -match 'unusual place' -and $o -notmatch "would\tTemp")
+  Ok 'shaders stay while a game runs' ($o -match 'note\tGPU shader cache\tAMD DirectX: a game is running' -and $o -notmatch 'would\tGPU shader cache\t.*DxCache'); $gamer.Kill(); $gamer.WaitForExit()
   $before=All
   $p=Run $T "$X\go"; $lines=@(); while(($s=$p.StandardOutput.ReadLine()) -ne $null -and $s -ne 'ready'){ $lines+=$s }
   $after=All; Ok 'looking deletes nothing' ($before.SetEquals($after))
   Ok 'a program that is open keeps its cache' (($lines -match 'note\tBrowser cache\tBrave.*open').Count -gt 0)
+  Ok 'a cache behind a linked folder is refused' (($lines -match 'note\tDiscord cache\tDiscord Canary: an unusual place').Count -gt 0)
   $would=@($lines | ? { $_ -like 'would*' } | % { ($_ -split "`t")[2] })
   # Between the look and the yes: one file is written to, one is swapped for another, one folder becomes a link, one file is new.
   [IO.File]::AppendAllText("$T\changed.tmp",'x'); [IO.File]::Delete("$T\swapped.tmp"); F "$T\swapped.tmp"; [Age]::Set("$T\swapped.tmp",30)
   [IO.Directory]::Delete("$T\turned",$true); [void][IO.Directory]::CreateDirectory("$docs\trap"); F "$docs\trap\x.txt"; J "$T\turned" "$docs\trap"; $stay=$stay | ? { $_ -ne "$T\turned\x.txt" }; $stay+="$docs\trap\x.txt"
   F "$V\Default\Cache\Cache_Data\f_new"; $stay+="$V\Default\Cache\Cache_Data\f_new"
   "$T\grew\NEW","$T\hollow\b\NEW" | % { F $_; [Age]::Set($_,30); $stay+=$_ }
+  $w=[IO.File]::GetLastWriteTime("$D\GPUCache\changed"); [IO.File]::WriteAllBytes("$D\GPUCache\changed",(New-Object byte[] 1000)); [IO.File]::SetLastWriteTime("$D\GPUCache\changed",$w); F "$Z2\Cookies"; $stay+="$Z2\Cookies"
   $before=All; [void][IO.Directory]::CreateDirectory("$X\go"); $rest=$p.StandardOutput.ReadToEnd(); $p.WaitForExit(); $after=All
   $gone=@($before | ? { !$after.Contains($_) })
   $game=($lines -match 'note\tGPU shader cache\t.*game is running').Count -gt 0
@@ -73,7 +81,7 @@ try {
   Ok 'empty folders of one that stays, stay' ((Test-Path "$T\grew\empty") -and (Test-Path "$T\hollow\a"))
   Ok 'a second name frees nothing and the file lives' ((Get-Item "$docs\keep.bin").Length -eq 5000)
   $rest; $lines | ? { $_ -like 'note*' }
-} finally { $held.Close(); [void][W.Lib]::FreeLibrary($lib); if(Test-Path "$T\ro\y"){[IO.File]::SetAttributes("$T\ro\y",'Normal')}; if(!$own.HasExited){ $own.Kill(); $own.WaitForExit() }
+} finally { $held.Close(); $held2.Close(); if(!$gamer.HasExited){ $gamer.Kill(); $gamer.WaitForExit() }; [void][W.Lib]::FreeLibrary($lib); if(Test-Path "$T\ro\y"){[IO.File]::SetAttributes("$T\ro\y",'Normal')}; if(!$own.HasExited){ $own.Kill(); $own.WaitForExit() }
   # Links first, so that nothing is ever removed through one.
   $q=New-Object Collections.Stack; $q.Push($X); while($q.Count){ foreach($e in (New-Object IO.DirectoryInfo $q.Pop()).GetDirectories()){ if($e.Attributes -band 1024){[IO.Directory]::Delete($e.FullName)}else{$q.Push($e.FullName)} } }
   if($X -like '*\bt-fake-*'){ [IO.Directory]::Delete($X,$true) } }

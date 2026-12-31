@@ -27,6 +27,10 @@ pub struct Dialog {
     pub windows: Option<u64> = .None
     pub done: bloodtrail.act.Done = bloodtrail.act.Done {}
     pub left: u64 = 0
+    /// Why it must not be closed from here, if that came up while the dialog was open.
+    pub guard: str = ""
+    /// The startup entry in full: short names can be the same.
+    pub detail: str = ""
     /// Switch the startup entry on rather than off.
     pub turn_on: bool = false
     /// The entry starts at sign in, not on its own schedule.
@@ -233,7 +237,7 @@ pub fn dial(s: State) -> Dial {
         }
         .Startup => {
             for i in startup_order(s) {
-                d.parts.push(Part { key: s.startup[i].name.clone(), amount: 1.0 })
+                d.parts.push(Part { key: s.startup[i].id(), amount: 1.0 })
                 d.whole += 1.0
                 if s.startup[i].on != .Some(false) { d.used += 1.0 }
             }
@@ -1123,8 +1127,9 @@ fn startup_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
     headline(s, mut v, mut n, g, "$on", if on == 1 { "STARTER" } else { "STARTERS" }, "", if on == 1 { "app starts by itself" } else { "apps start by themselves" }, if later { "when you sign in, or later" } else { "when you sign in" })
     mono(mut v, mut n, g, 32.0, 506.0, 13.0, dim(), "click one to switch it on or off")
     let state = ""
-    for it in s.startup { if it.name == s.hover { state = if it.when.is_empty() { on_text(it.on) } else { "${std.text.upper(it.when)}, ${on_text(it.on)}" } } }
-    pupil(mut v, mut n, g, "$on/${s.startup.len()}", if state.is_empty() { "SWITCHED ON" } else { state }, s.hover, true)
+    let shown = ""
+    for it in s.startup { if it.id() == s.hover { shown = it.name.clone(); state = if it.when.is_empty() { on_text(it.on) } else { "${std.text.upper(it.when)}, ${on_text(it.on)}" } } }
+    pupil(mut v, mut n, g, "$on/${s.startup.len()}", if state.is_empty() { "SWITCHED ON" } else { state }, shown, true)
     let order = startup_order(s)
     let from = first_row(s) * 5
     for r in 0..std.num.min(order.len() - std.num.min(from, order.len()), NAMES) {
@@ -1132,7 +1137,7 @@ fn startup_page(s: State, mut v: ui.View<Msg>, mut n: u64, g: Sheet) {
         let it = s.startup[order[from + r]]
         let x = COL_X + (r % 5).to_f32() * COL_W
         let y = 706.0 + (r / 5).to_f32() * LINE_H
-        let hot = it.name == s.hover
+        let hot = it.id() == s.hover
         let off = it.on == .Some(false)
         if hot { lit(mut v, g, x - 12.0, y, COL_W - 8.0, LINE_H) }
         mono(mut v, mut n, g, x, y + 15.0, 13.0, if off { dim() } else { bone() }, on_text(it.on))
@@ -1170,16 +1175,16 @@ pub fn words(d: Dialog) -> Words {
         .Closed => Words { title: "${d.name} IS CLOSED", lines: ["It was using ${bloodtrail.model.bytes_text(d.mem)}.", if d.left > 0 { "But it has already started again by itself." } else { "" }], no: "OK" }
         .Stuck => {
             let w = Words { title: "${d.name} IS STILL RUNNING", lines: ["${d.left} of $count left", ""], yes: "FORCE STOP", no: "LEAVE IT" }
-            if d.done.refused > 0 { w.lines.push("${bloodtrail.sys.SYSTEM} refused to touch some of it."); w.lines.push("It probably runs with admin rights."); w.yes = "" } else {
+            if !d.guard.is_empty() { w.lines.push("It cannot be closed from here now:"); w.lines.push("${d.guard}."); w.yes = "" } else if d.done.refused > 0 { w.lines.push("${bloodtrail.sys.SYSTEM} refused to touch some of it."); w.lines.push("It probably runs with admin rights."); w.yes = "" } else {
                 w.lines.push("It may be waiting for your answer,")
                 w.lines.push(bloodtrail.sys.STAYS.clone())
             }
             w
         }
         .Switch => if d.turn_on {
-            Words { title: "SWITCH ON ${d.name}?", lines: [if d.at_login { "It will start by itself when you sign in." } else { "It will run by itself again, the way it was set up." }, "", "You can switch it off here again."], yes: "SWITCH ON" }
+            Words { title: "SWITCH ON ${d.name}?", lines: [d.detail.clone(), if d.at_login { "It will start by itself when you sign in." } else { "It will run by itself again, the way it was set up." }, "", "You can switch it off here again."], yes: "SWITCH ON" }
         } else {
-            Words { title: "SWITCH OFF ${d.name}?", lines: [if d.at_login { "It will no longer start by itself when you sign in." } else { "It will no longer run by itself." }, "", "The program stays, and nothing is deleted.", "You can switch it on here again."], yes: "SWITCH OFF" }
+            Words { title: "SWITCH OFF ${d.name}?", lines: [d.detail.clone(), if d.at_login { "It will no longer start by itself when you sign in." } else { "It will no longer run by itself." }, "", "The program stays, and nothing is deleted.", "You can switch it on here again."], yes: "SWITCH OFF" }
         }
         .Fixed => Words { title: d.name.clone(), lines: ["This entry is set for all users or by a policy.", "Changing it needs admin rights,", "and BLOOD TRAIL never asks for them.", "", bloodtrail.sys.FIXED_BY.clone()], no: "OK" }
         .Failed => Words { title: "${d.name} DID NOT CHANGE", lines: ["${bloodtrail.sys.SYSTEM} did not accept the change,", "or the entry is no longer there."], no: "OK" }
@@ -1266,7 +1271,7 @@ fn same(s: State, h: Hit) -> bool {
     match h {
         .App(i) | .Row(i) | .Shut(i) => i < s.snap.apps.len() && s.snap.apps[i].key == s.hover
         .Kind(i) => KINDS[i] == s.hover
-        .Item(i) => i < s.startup.len() && s.startup[i].name == s.hover
+        .Item(i) => i < s.startup.len() && s.startup[i].id() == s.hover
         .Rest => s.hover_rest
         _ => s.hover.is_empty() && !s.hover_rest
     }
@@ -1295,7 +1300,7 @@ fn ask_close(mut s: State, i: u64) {
 fn ask_switch(mut s: State, i: u64) {
     if i >= s.startup.len() { return }
     let on = s.startup[i].on == .Some(false)
-    s.dialog = Dialog { ask: if s.startup[i].how == .Fixed { .Fixed } else { .Switch }, key: s.startup[i].id(), name: s.startup[i].name.clone(), turn_on: on, at_login: s.startup[i].when.is_empty() }
+    s.dialog = Dialog { ask: if s.startup[i].how == .Fixed { .Fixed } else { .Switch }, key: s.startup[i].id(), name: s.startup[i].name.clone(), detail: s.startup[i].detail(), turn_on: on, at_login: s.startup[i].when.is_empty() }
 }
 
 /// Changes the question but keeps what it is about.
@@ -1321,7 +1326,7 @@ fn reply(mut s: State, yes: bool) {
             .Some(0) => turn(mut s, .Force)
             .Some(_) => s.wish = .Close
         }
-        .Stuck => { if s.dialog.done.refused == 0 { turn(mut s, .Force) } }
+        .Stuck => { if s.dialog.done.refused == 0 && s.dialog.guard.is_empty() { turn(mut s, .Force) } }
         .Force => s.wish = .Force
         .Switch => s.wish = .Switch
         .Clean => s.wish = .Clean
@@ -1340,17 +1345,36 @@ pub fn left(s: State) -> u64 {
     k
 }
 
-/// Looks at a fresh snapshot while something is closing.
+/// Why what is left of the shown processes must not be closed from here. Empty if it may be.
+fn barred(s: State) -> str {
+    if s.snap.procs.is_none() { return "${bloodtrail.sys.SYSTEM} does not say what is running" }
+    for a in s.snap.apps {
+        if a.guard.is_empty() { continue }
+        for m in a.members { for t in s.dialog.targets { if m.pid == t.pid && m.created == t.created { return a.guard.clone() } } }
+    }
+    ""
+}
+
+/// Looks at a fresh snapshot while something is closing, or about to be.
 pub fn settle(mut s: State, now: u64) {
-    if s.dialog.ask != .Waiting { return }
+    // A failed reading says nothing about what still runs.
+    if s.snap.procs.is_none() { return }
     let k = left(s)
+    if s.dialog.ask == .Close || s.dialog.ask == .Force || s.dialog.ask == .Stuck {
+        s.dialog.guard = barred(s)
+        if s.dialog.guard.is_empty() || s.dialog.ask == .Stuck { return }
+        s.dialog.left = k
+        turn(mut s, .Stuck)
+        return
+    }
+    if s.dialog.ask != .Waiting { return }
     s.dialog.left = k
     if k == 0 {
         turn(mut s, .Closed)
         if index_of(s, s.dialog.key) is .Some(i) { s.dialog.left = s.snap.apps[i].procs }
         return
     }
-    if s.dialog.since is .Some(t) { if now >= t + 6000 { turn(mut s, .Stuck) } }
+    if s.dialog.since is .Some(t) { if now >= t + 6000 { s.dialog.guard = barred(s); turn(mut s, .Stuck) } }
 }
 
 pub fn update(mut s: State, m: Msg) {
@@ -1367,7 +1391,7 @@ pub fn update(mut s: State, m: Msg) {
             s.hover = match h {
                 .App(i) | .Row(i) | .Shut(i) => if i < s.snap.apps.len() { s.snap.apps[i].key.clone() } else { "" }
                 .Kind(i) => KINDS[i].clone()
-                .Item(i) => if i < s.startup.len() { s.startup[i].name.clone() } else { "" }
+                .Item(i) => if i < s.startup.len() { s.startup[i].id() } else { "" }
                 _ => ""
             }
             s.hover_rest = h == .Rest
@@ -1438,6 +1462,8 @@ fn carry_out(mut s: State) needs { bloodtrail.sys.Sys } {
         .Halt => cleaned(mut s)
         .Look => s.dialog.windows = .Some(bloodtrail.act.windows(s.dialog.targets).len())
         .Close | .Force => {
+            s.dialog.guard = barred(s)
+            if !s.dialog.guard.is_empty() { s.dialog.left = left(s); turn(mut s, .Stuck); return }
             s.dialog.left = s.dialog.targets.len()
             s.dialog.done = if w == .Close { bloodtrail.act.close(s.dialog.targets) } else { bloodtrail.act.force(s.dialog.targets) }
             turn(mut s, .Waiting)

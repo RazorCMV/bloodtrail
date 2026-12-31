@@ -21,6 +21,9 @@ const UNIT: str = "your services"
 
 pub fn Item.id(it: bloodtrail.startup.Item) -> str { "${it.from}|${it.value}" }
 
+/// The file behind it, for telling apart two of the same name.
+pub fn Item.detail(it: bloodtrail.startup.Item) -> str { it.value.clone() }
+
 /// One value from the main part of an autostart file. The last one counts.
 pub fn value(body: str, key: str) -> Option<str> {
     let out: Option<str> = .None

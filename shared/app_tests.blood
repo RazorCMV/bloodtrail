@@ -8,7 +8,7 @@ fn fake(name: str, mem: u64, servers: u64) -> bloodtrail.model.App {
 }
 
 fn state(apps: Vec<bloodtrail.model.App>) -> State {
-    let s = State { snap: bloodtrail.scan.Snapshot { time: 1, mem_total: .Some(200), mem_used: .Some(150), cpu_total: .Some(1000), cpu_busy: .Some(300), servers: .Some(9) } }
+    let s = State { snap: bloodtrail.scan.Snapshot { time: 1, mem_total: .Some(200), mem_used: .Some(150), cpu_total: .Some(1000), cpu_busy: .Some(300), servers: .Some(9), procs: .Some(4) } }
     s.snap.apps = clone_all(apps)
     s.age = OPENING_MS
     arrange(mut s)
@@ -273,6 +273,54 @@ test "closing is reported from what still runs" {
     for i in 0..2u64 { again.snap.apps[0].members[i].created = 99; again.snap.apps[1].members[i].created = 99 }
     settle(mut again, 1)
     assert again.dialog.ask == .Closed && again.dialog.left == 1
+}
+
+test "a failed reading is not a closed app" {
+    let s = two()
+    update(mut s, .Click(.Shut(0)))
+    turn(mut s, .Waiting)
+    s.dialog.since = .Some(1000)
+    s.snap.apps = []
+    s.snap.procs = .None
+    settle(mut s, 9000)
+    assert s.dialog.ask == .Waiting
+    s.snap.procs = .Some(0)
+    settle(mut s, 9001)
+    assert s.dialog.ask == .Closed
+}
+
+test "an app that becomes guarded meanwhile is not closed" {
+    for a in [Ask.Close, Ask.Force, Ask.Stuck, Ask.Waiting] {
+        let s = two()
+        update(mut s, .Click(.Shut(0)))
+        s.wish = .Nothing
+        s.dialog.windows = .Some(0)
+        turn(mut s, a)
+        s.dialog.since = .Some(1000)
+        s.snap.apps[0].guard = "only its extension runs"
+        settle(mut s, 9000)
+        opened(mut s)
+        assert s.dialog.ask == .Stuck && words(s.dialog).yes.is_empty() && words(s.dialog).lines[3].contains("extension")
+        update(mut s, .Click(.Yes))
+        assert s.dialog.ask == .Stuck && s.wish == .Nothing
+        // Free again, it can be stopped again.
+        s.snap.apps[0].guard = ""
+        settle(mut s, 9001)
+        assert words(s.dialog).yes == "FORCE STOP"
+    }
+}
+
+test "the keys pass startup entries of the same name" {
+    let s = two()
+    s.page = .Startup
+    for v in ["first", "com.a.helper", "com.b.helper", "last"] { s.startup.push(bloodtrail.startup.Item { name: if v.contains("helper") { "helper" } else { v.clone() }, from: "", on: .Some(true), how: .Switch, value: v.clone() }) }
+    update(mut s, .Hover(.Item(3)))
+    for i in [2u64, 1, 0] {
+        update(mut s, .Step(-1))
+        assert s.hover == s.startup[i].id() && same(s, .Item(i)) && !same(s, .Item(3))
+    }
+    update(mut s, .Click(.Item(1)))
+    assert !s.dialog.detail.is_empty() && words(s.dialog).lines[0] == s.dialog.detail
 }
 
 test "guarded apps have no close button" {
