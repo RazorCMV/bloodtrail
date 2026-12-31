@@ -42,6 +42,7 @@ jobs:
       - name: Reported mistakes stay fixed
         run: bash macos/tools/issues.sh
       - name: Cleaning takes nothing else
+        if: ${{ !cancelled() }}
         run: bash tools/clean.sh out/macos/dist/tryclean
       - name: Widgets
         # GitHub's Intel machines have no real graphics card, and Apple's Metal stops any SwiftUI Canvas there, so they only check the parts.

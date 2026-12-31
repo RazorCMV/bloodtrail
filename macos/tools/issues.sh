@@ -22,9 +22,9 @@ ok "agent watching a folder" "$(when watch)" "on,watching"; ok "agent waiting fo
 # An app of which only an extension runs, then the app itself as well.
 X="$H/Applications/Papers.app/Contents"; mkdir -p "$X/MacOS" "$X/PlugIns/Thumb.appex/Contents/MacOS"; printf '#include <unistd.h>\nint main(void) { sleep(60); }\n' > "$H/s.c"
 cc -o "$X/MacOS/Papers" "$H/s.c"; cp "$X/MacOS/Papers" "$X/PlugIns/Thumb.appex/Contents/MacOS/Thumb"
-# In a session of its own, or it would count as part of the program this script runs in.
-own() { perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exit if fork; exec @ARGV' "$1"; sleep 1; }
+# Started by launchd, or macOS would count it as part of the program this script runs in.
+own() { launchctl submit -l "test.bt.$1" -- "$2"; sleep 2; }
 papers() { "$B" --tsv | awk -F'\t' '$1=="app"&&/Papers/' ; }
-own "$X/PlugIns/Thumb.appex/Contents/MacOS/Thumb"; papers > "$H/one"; own "$X/MacOS/Papers"; papers > "$H/two"; pkill -f "$X/"; cat "$H/one" "$H/two"
+own thumb "$X/PlugIns/Thumb.appex/Contents/MacOS/Thumb"; papers > "$H/one"; own papers "$X/MacOS/Papers"; papers > "$H/two"; launchctl remove test.bt.thumb; launchctl remove test.bt.papers; cat "$H/one" "$H/two"
 ok "only its extension runs" "$(grep -c 'Papers (extension)' "$H/one")" 1; ok "the app itself runs too" "$(grep -c . "$H/two"),$(grep -c '(extension)' "$H/two")" 1,0
 exit $bad
